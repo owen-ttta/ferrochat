@@ -41,21 +41,31 @@ pub const MENTION_BAR: Color32 = Color32::from_rgb(0xFB, 0xBF, 0x24);
 pub const PROFILE_COLORS: [u32; 10] =
     [0x5E8BFF, 0xF472B6, 0x34D399, 0xFBBF24, 0xF87171, 0x2DD4BF, 0xA78BFA, 0xFB923C, 0x60A5FA, 0xE879F9];
 
+pub const ACCENT_PRESETS: [(&str, u32); 6] = [
+    ("น้ำเงินแก้ว", 0x5E8BFF),
+    ("ม่วงออโรรา", 0x8B5CF6),
+    ("เขียวมรกต", 0x10B981),
+    ("ชมพูโรส", 0xEC4899),
+    ("ส้มคอรัล", 0xF97316),
+    ("ฟ้าไซแอน", 0x0EA5E9),
+];
+
 /// Paint a silky-smooth GPU-interpolated ambient glass backdrop with soft aurora glows.
-pub fn paint_glass_backdrop(p: &egui::Painter, rect: Rect) {
+pub fn paint_glass_backdrop_with(p: &egui::Painter, rect: Rect, intensity: f32, accent: Color32) {
     p.rect_filled(rect, 0.0, BG_CANVAS);
+    let k = intensity.clamp(0.2, 1.8);
     let glows = [
-        ((0.14, 0.18), 0.56, Color32::from_rgb(0x4F, 0x6B, 0xF5), 0.26_f32),
-        ((0.86, 0.84), 0.60, Color32::from_rgb(0x38, 0xBD, 0xF8), 0.20_f32),
-        ((0.78, 0.14), 0.44, Color32::from_rgb(0xA8, 0x55, 0xF7), 0.18_f32),
-        ((0.24, 0.86), 0.46, Color32::from_rgb(0x2D, 0xD4, 0xBF), 0.14_f32),
+        ((0.14, 0.18), 0.56, accent, 0.26_f32 * k),
+        ((0.86, 0.84), 0.60, Color32::from_rgb(0x38, 0xBD, 0xF8), 0.20_f32 * k),
+        ((0.78, 0.14), 0.44, Color32::from_rgb(0xA8, 0x55, 0xF7), 0.18_f32 * k),
+        ((0.24, 0.86), 0.46, Color32::from_rgb(0x2D, 0xD4, 0xBF), 0.14_f32 * k),
     ];
     let scale = rect.width().max(rect.height());
     let segments: u32 = 48;
     for (pos, r, color, alpha) in glows {
         let center = rect.lerp_inside(vec2(pos.0, pos.1));
         let radius = scale * r;
-        let center_col = color.gamma_multiply(alpha);
+        let center_col = color.gamma_multiply(alpha.min(0.65));
         let mut mesh = egui::Mesh::default();
         mesh.colored_vertex(center, center_col);
         for i in 0..segments {
@@ -188,22 +198,27 @@ pub fn thai_date(d: chrono::NaiveDate) -> String {
     format!("{} {} {}", d.day(), month, d.year() + 543)
 }
 
-pub fn format_time(ts: i64) -> String {
+pub fn format_time_with(ts: i64, use_24h: bool) -> String {
     use chrono::{Local, TimeZone};
     let Some(t) = Local.timestamp_opt(ts, 0).single() else { return String::new() };
     let today = Local::now().date_naive();
+    let clock = if use_24h { t.format("%H:%M") } else { t.format("%I:%M %p") };
     if t.date_naive() == today {
-        format!("วันนี้ เวลา {}", t.format("%H:%M"))
+        format!("วันนี้ เวลา {clock}")
     } else if Some(t.date_naive()) == today.pred_opt() {
-        format!("เมื่อวาน เวลา {}", t.format("%H:%M"))
+        format!("เมื่อวาน เวลา {clock}")
     } else {
-        format!("{} {}", thai_date(t.date_naive()), t.format("%H:%M"))
+        format!("{} {clock}", thai_date(t.date_naive()))
     }
 }
 
-pub fn short_time(ts: i64) -> String {
+pub fn short_time_with(ts: i64, use_24h: bool) -> String {
     use chrono::{Local, TimeZone};
-    Local.timestamp_opt(ts, 0).single().map(|t| t.format("%H:%M").to_string()).unwrap_or_default()
+    Local
+        .timestamp_opt(ts, 0)
+        .single()
+        .map(|t| if use_24h { t.format("%H:%M").to_string() } else { t.format("%I:%M %p").to_string() })
+        .unwrap_or_default()
 }
 
 pub fn human_size(n: i64) -> String {

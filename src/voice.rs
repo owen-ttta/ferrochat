@@ -12,8 +12,26 @@ use std::time::{Duration, Instant};
 
 const PREBUFFER: usize = VOICE_FRAME * 3; // 60 ms before a speaker starts playing
 const MAX_QUEUE: usize = VOICE_RATE as usize * 3 / 10; // keep latency under ~300 ms
-const VAD_THRESHOLD: f32 = 0.012;
+pub const DEFAULT_VAD_THRESHOLD: f32 = 0.012;
 const VAD_HANGOVER_FRAMES: u32 = 20; // keep sending 400 ms after speech stops
+
+pub fn list_input_devices() -> Vec<String> {
+    let host = cpal::default_host();
+    let Ok(devs) = host.input_devices() else { return vec![] };
+    let mut names: Vec<String> = devs.filter_map(|d| d.name().ok()).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+pub fn list_output_devices() -> Vec<String> {
+    let host = cpal::default_host();
+    let Ok(devs) = host.output_devices() else { return vec![] };
+    let mut names: Vec<String> = devs.filter_map(|d| d.name().ok()).collect();
+    names.sort();
+    names.dedup();
+    names
+}
 
 #[derive(Default)]
 struct Track {
@@ -28,14 +46,33 @@ struct MixInner {
 }
 
 /// Receives remote voice frames (from the network thread) and mixes them for playback.
-#[derive(Default)]
 pub struct Mixer {
     inner: Mutex<MixInner>,
     pub deafened: AtomicBool,
     pub active: AtomicBool,
+    pub output_gain: AtomicU32,
+}
+
+impl Default for Mixer {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(MixInner::default()),
+            deafened: AtomicBool::new(false),
+            active: AtomicBool::new(false),
+            output_gain: AtomicU32::new(1.0_f32.to_bits()),
+        }
+    }
 }
 
 impl Mixer {
+    pub fn set_output_gain(&self, gain: f32) {
+        self.output_gain.store(gain.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn output_gain(&self) -> f32 {
+        f32::from_bits(self.output_gain.load(Ordering::Relaxed))
+    }
+
     pub fn push(&self, uid: UserId, pcm: &[u8]) {
         if !self.active.load(Ordering::Relaxed) || self.deafened.load(Ordering::Relaxed) {
             return;
@@ -56,7 +93,7 @@ impl Mixer {
             track.primed = true;
         }
         let rms = (energy / (pcm.len() / 2).max(1) as f32).sqrt();
-        if rms > VAD_THRESHOLD {
+        if rms > DEFAULT_VAD_THRESHOLD {
             inner.last_heard.insert(uid, Instant::now());
         }
     }
@@ -71,7 +108,7 @@ impl Mixer {
         i.last_heard.clear();
     }
 
-    fn next_sample(inner: &mut MixInner) -> f32 {
+    fn next_sample(inner: &mut MixInner, gain: f32) -> f32 {
         let mut sum = 0.0;
         for t in inner.tracks.values_mut() {
             if !t.primed {
@@ -82,22 +119,45 @@ impl Mixer {
                 None => t.primed = false,
             }
         }
-        sum.clamp(-1.0, 1.0)
+        (sum * gain).clamp(-1.0, 1.0)
     }
 }
 
 /// Shared capture flags, readable by the UI.
-#[derive(Default)]
 pub struct CaptureCtl {
     pub muted: AtomicBool,
     /// mic level (f32 bits), for the "speaking" ring around your own avatar
     pub level: AtomicU32,
     pub sending: AtomicBool,
+    pub input_gain: AtomicU32,
+    pub vad_threshold: AtomicU32,
+    pub push_to_talk: AtomicBool,
+    pub ptt_pressed: AtomicBool,
+}
+
+impl Default for CaptureCtl {
+    fn default() -> Self {
+        Self {
+            muted: AtomicBool::new(false),
+            level: AtomicU32::new(0.0_f32.to_bits()),
+            sending: AtomicBool::new(false),
+            input_gain: AtomicU32::new(1.0_f32.to_bits()),
+            vad_threshold: AtomicU32::new(DEFAULT_VAD_THRESHOLD.to_bits()),
+            push_to_talk: AtomicBool::new(false),
+            ptt_pressed: AtomicBool::new(false),
+        }
+    }
 }
 
 impl CaptureCtl {
     pub fn level(&self) -> f32 {
         f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+    pub fn set_input_gain(&self, g: f32) {
+        self.input_gain.store(g.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
+    }
+    pub fn set_vad_threshold(&self, t: f32) {
+        self.vad_threshold.store(t.clamp(0.001, 0.1).to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -109,14 +169,19 @@ pub struct VoiceEngine {
 }
 
 impl VoiceEngine {
-    pub fn start(net: NetSender, mixer: Arc<Mixer>) -> Self {
+    pub fn start(net: NetSender, mixer: Arc<Mixer>, input_device: Option<&str>, output_device: Option<&str>) -> Self {
         let host = cpal::default_host();
         let ctl = Arc::new(CaptureCtl::default());
         let mut warnings = vec![];
         mixer.clear();
         mixer.active.store(true, Ordering::Relaxed);
 
-        let output = match host.default_output_device() {
+        let out_dev = output_device
+            .filter(|s| !s.is_empty())
+            .and_then(|name| host.output_devices().ok()?.find(|d| d.name().ok().as_deref() == Some(name)))
+            .or_else(|| host.default_output_device());
+
+        let output = match out_dev {
             Some(dev) => match build_output(&dev, mixer.clone()) {
                 Ok(s) => Some(s),
                 Err(e) => {
@@ -129,7 +194,13 @@ impl VoiceEngine {
                 None
             }
         };
-        let input = match host.default_input_device() {
+
+        let in_dev = input_device
+            .filter(|s| !s.is_empty())
+            .and_then(|name| host.input_devices().ok()?.find(|d| d.name().ok().as_deref() == Some(name)))
+            .or_else(|| host.default_input_device());
+
+        let input = match in_dev {
             Some(dev) => match build_input(&dev, net, ctl.clone()) {
                 Ok(s) => Some(s),
                 Err(e) => {
@@ -176,13 +247,14 @@ where
     let stream = dev.build_output_stream(
         config,
         move |data: &mut [T], _| {
+            let gain = mixer.output_gain();
             let mut inner = mixer.inner.lock().unwrap();
             for frame in data.chunks_mut(channels) {
                 phase += step;
                 while phase >= 1.0 {
                     phase -= 1.0;
                     prev = next;
-                    next = Mixer::next_sample(&mut inner);
+                    next = Mixer::next_sample(&mut inner, gain);
                 }
                 let v = prev + (next - prev) * phase;
                 for s in frame.iter_mut() {
@@ -240,7 +312,8 @@ where
                     continue;
                 }
                 acc -= 1.0;
-                frame.push(sum / count as f32);
+                let gain = f32::from_bits(ctl.input_gain.load(Ordering::Relaxed));
+                frame.push((sum / count as f32) * gain);
                 sum = 0.0;
                 count = 0;
                 if frame.len() < VOICE_FRAME {
@@ -248,13 +321,22 @@ where
                 }
                 let rms = (frame.iter().map(|x| x * x).sum::<f32>() / frame.len() as f32).sqrt();
                 ctl.level.store(rms.to_bits(), Ordering::Relaxed);
-                if rms > VAD_THRESHOLD {
-                    hangover = VAD_HANGOVER_FRAMES;
+                let vad = f32::from_bits(ctl.vad_threshold.load(Ordering::Relaxed));
+                let ptt = ctl.push_to_talk.load(Ordering::Relaxed);
+                let muted = ctl.muted.load(Ordering::Relaxed);
+                let send = if muted {
+                    false
+                } else if ptt {
+                    ctl.ptt_pressed.load(Ordering::Relaxed)
                 } else {
-                    hangover = hangover.saturating_sub(1);
-                }
-                let send = hangover > 0 && !ctl.muted.load(Ordering::Relaxed);
-                ctl.sending.store(send && rms > VAD_THRESHOLD, Ordering::Relaxed);
+                    if rms > vad {
+                        hangover = VAD_HANGOVER_FRAMES;
+                    } else {
+                        hangover = hangover.saturating_sub(1);
+                    }
+                    hangover > 0
+                };
+                ctl.sending.store(send && (ptt || rms > vad), Ordering::Relaxed);
                 if send {
                     let mut bytes = Vec::with_capacity(frame.len() * 2);
                     for s in &frame {

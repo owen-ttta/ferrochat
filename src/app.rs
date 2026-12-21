@@ -1,13 +1,92 @@
 //! Application state, server-event handling and user actions.
 
 use crate::net::{self, NetClient, NetEvent, NetSender};
+use crate::theme;
 use crate::voice::{self, Mixer, VoiceEngine};
 use eframe::egui;
 use ferrochat::protocol::*;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    // Appearance
+    pub accent_color: u32,
+    pub glass_intensity: f32,
+    pub chat_font_size: f32,
+    pub compact_mode: bool,
+    pub zoom_factor: f32,
+    pub use_24h_time: bool,
+
+    // Notifications
+    pub notifications_enabled: bool,
+    pub notify_dm: bool,
+    pub notify_mentions: bool,
+    pub notify_all_messages: bool,
+    pub show_unread_badges: bool,
+
+    // Privacy & Safety
+    pub send_typing: bool,
+    pub hide_notif_preview: bool,
+    pub confirm_destructive: bool,
+
+    // Text & Images
+    pub auto_render_images: bool,
+    pub show_reply_preview: bool,
+    pub show_member_status: bool,
+    pub show_role_badges: bool,
+    pub enter_to_send: bool,
+
+    // Voice & Audio
+    pub input_device: String,
+    pub output_device: String,
+    pub input_volume: f32,
+    pub output_volume: f32,
+    pub push_to_talk: bool,
+    pub ptt_key: String,
+    pub vad_threshold: f32,
+
+    // Keybinds
+    pub enable_shortcuts: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            accent_color: 0x5E8BFF,
+            glass_intensity: 1.0,
+            chat_font_size: 15.5,
+            compact_mode: false,
+            zoom_factor: 1.0,
+            use_24h_time: true,
+            notifications_enabled: true,
+            notify_dm: true,
+            notify_mentions: true,
+            notify_all_messages: false,
+            show_unread_badges: true,
+            send_typing: true,
+            hide_notif_preview: false,
+            confirm_destructive: true,
+            auto_render_images: true,
+            show_reply_preview: true,
+            show_member_status: true,
+            show_role_badges: true,
+            enter_to_send: true,
+            input_device: String::new(),
+            output_device: String::new(),
+            input_volume: 1.0,
+            output_volume: 1.0,
+            push_to_talk: false,
+            ptt_key: "F2".into(),
+            vad_threshold: voice::DEFAULT_VAD_THRESHOLD,
+            enable_shortcuts: true,
+        }
+    }
+}
 
 #[derive(PartialEq, Clone, Copy)]
 pub enum Screen {
@@ -44,9 +123,15 @@ pub enum EmojiTarget {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum SettingsTab {
-    Profile,
     Account,
+    Profile,
+    Privacy,
+    Appearance,
+    Notifications,
     Voice,
+    TextAndImages,
+    Keybinds,
+    Activity,
 }
 
 pub enum Modal {
@@ -164,7 +249,10 @@ pub struct App {
     pub status_menu_open: bool,
     pub focus_input: bool,
 
-    // overlays
+    // overlays & settings
+    pub settings: AppSettings,
+    pub input_devices: Vec<String>,
+    pub output_devices: Vec<String>,
     pub modal: Option<Modal>,
     pub pins: Option<(i64, Vec<ChatMessage>)>,
     pub search_query: String,
@@ -181,6 +269,9 @@ impl App {
         let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
         let tokens: HashMap<String, String> =
             get("tokens").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let settings: AppSettings = get("settings").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mixer = Arc::new(Mixer::default());
+        mixer.set_output_gain(settings.output_volume);
         let mut app = Self {
             rt: tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime"),
             screen: Screen::Auth,
@@ -201,7 +292,7 @@ impl App {
             conn_retrying: false,
             http_base: String::new(),
             conn_key: String::new(),
-            mixer: Arc::new(Mixer::default()),
+            mixer,
             voice: None,
             voice_channel: None,
             muted: false,
@@ -235,6 +326,9 @@ impl App {
             server_menu_open: false,
             status_menu_open: false,
             focus_input: true,
+            settings,
+            input_devices: vec![],
+            output_devices: vec![],
             modal: None,
             pins: None,
             search_query: String::new(),
@@ -256,6 +350,42 @@ impl App {
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         storage.set_string("username", self.username.clone());
         storage.set_string("tokens", serde_json::to_string(&self.tokens).unwrap_or_default());
+        storage.set_string("settings", serde_json::to_string(&self.settings).unwrap_or_default());
+    }
+
+    pub fn accent(&self) -> egui::Color32 {
+        theme::rgb(self.settings.accent_color)
+    }
+
+    pub fn refresh_audio_devices(&mut self) {
+        self.input_devices = voice::list_input_devices();
+        self.output_devices = voice::list_output_devices();
+    }
+
+    pub fn open_settings(&mut self, tab: SettingsTab) {
+        let Some(me) = self.me.clone() else { return };
+        self.refresh_audio_devices();
+        self.modal = Some(Modal::Settings {
+            tab,
+            display_name: me.display_name,
+            about: me.about,
+            custom_status: me.custom_status,
+            color: me.color,
+            email: self.my_email.clone(),
+            email_pw: String::new(),
+            old_pw: String::new(),
+            new_pw: String::new(),
+        });
+    }
+
+    pub fn ptt_egui_key(&self) -> egui::Key {
+        match self.settings.ptt_key.as_str() {
+            "F4" => egui::Key::F4,
+            "F8" => egui::Key::F8,
+            "Space" => egui::Key::Space,
+            "Tab" => egui::Key::Tab,
+            _ => egui::Key::F2,
+        }
     }
 
     fn connection_key(&self) -> String {
@@ -533,7 +663,9 @@ impl App {
         let Some(sender) = self.sender() else { return };
         self.send(ClientMsg::VoiceJoin { channel_id });
         if self.voice.is_none() {
-            let engine = VoiceEngine::start(sender, self.mixer.clone());
+            let in_dev = (!self.settings.input_device.is_empty()).then_some(self.settings.input_device.as_str());
+            let out_dev = (!self.settings.output_device.is_empty()).then_some(self.settings.output_device.as_str());
+            let engine = VoiceEngine::start(sender, self.mixer.clone(), in_dev, out_dev);
             if let Some(w) = &engine.warning {
                 self.toast(format!("เสียง: {w}"), true);
             }
@@ -541,6 +673,23 @@ impl App {
         }
         self.voice_channel = Some(channel_id);
         self.apply_voice_flags();
+    }
+
+    pub fn restart_voice_if_active(&mut self) {
+        if let Some(vc) = self.voice_channel {
+            let Some(sender) = self.sender() else { return };
+            self.voice = None;
+            voice::stop(&self.mixer);
+            let in_dev = (!self.settings.input_device.is_empty()).then_some(self.settings.input_device.as_str());
+            let out_dev = (!self.settings.output_device.is_empty()).then_some(self.settings.output_device.as_str());
+            let engine = VoiceEngine::start(sender, self.mixer.clone(), in_dev, out_dev);
+            if let Some(w) = &engine.warning {
+                self.toast(format!("เสียง: {w}"), true);
+            }
+            self.voice = Some(engine);
+            self.voice_channel = Some(vc);
+            self.apply_voice_flags();
+        }
     }
 
     pub fn leave_voice(&mut self) {
@@ -554,8 +703,12 @@ impl App {
     pub fn apply_voice_flags(&mut self) {
         if let Some(v) = &self.voice {
             v.ctl.muted.store(self.muted || self.deafened, Ordering::Relaxed);
+            v.ctl.set_input_gain(self.settings.input_volume);
+            v.ctl.set_vad_threshold(self.settings.vad_threshold);
+            v.ctl.push_to_talk.store(self.settings.push_to_talk, Ordering::Relaxed);
         }
         self.mixer.deafened.store(self.deafened, Ordering::Relaxed);
+        self.mixer.set_output_gain(self.settings.output_volume);
         if self.voice_channel.is_some() {
             self.send(ClientMsg::VoiceState { muted: self.muted || self.deafened, deafened: self.deafened });
         }
@@ -893,13 +1046,21 @@ impl App {
                     *self.mention_counts.entry(ch).or_insert(0) += 1;
                 }
             }
-            if (is_dm || mentioned) && !viewing && self.my_status != Status::Dnd {
+            let should_notify = self.settings.notifications_enabled
+                && !viewing
+                && self.my_status != Status::Dnd
+                && ((is_dm && self.settings.notify_dm)
+                    || (mentioned && self.settings.notify_mentions)
+                    || self.settings.notify_all_messages);
+            if should_notify {
                 let title = if is_dm {
                     self.user_name(message.author_id)
                 } else {
                     format!("{} ({})", self.user_name(message.author_id), self.channel_title(ch))
                 };
-                let body = if message.content.is_empty() {
+                let body = if self.settings.hide_notif_preview {
+                    "มีข้อความใหม่".to_string()
+                } else if message.content.is_empty() {
                     message.attachment.as_ref().map(|a| format!("ไฟล์แนบ: {}", a.filename)).unwrap_or_default()
                 } else {
                     message.content.clone()

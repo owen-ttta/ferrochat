@@ -49,6 +49,58 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str, color: Color32) -> egui
     ui.add(egui::Button::new(icon_rt(icon, 17.0, color)).frame(false)).on_hover_text(tip)
 }
 
+fn toggle_switch(ui: &mut egui::Ui, on: &mut bool, accent: Color32) -> egui::Response {
+    let desired = vec2(42.0, 22.0);
+    let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let how_on = ui.ctx().animate_bool_responsive(resp.id, *on);
+    let radius = rect.height() * 0.5;
+    let bg = if *on { accent } else { BG_INPUT };
+    let p = ui.painter();
+    p.rect_filled(rect, radius, bg);
+    p.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0_f32, if *on { GLASS_BORDER_STRONG } else { GLASS_BORDER }),
+        egui::StrokeKind::Inside,
+    );
+    let knob_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
+    p.circle_filled(pos2(knob_x, rect.center().y), radius - 3.0, Color32::WHITE);
+    resp
+}
+
+fn toggle_row(ui: &mut egui::Ui, title: &str, desc: &str, on: &mut bool, accent: Color32) -> bool {
+    let mut changed = false;
+    glass_frame(BG_USERBAR, 12, Margin::symmetric(14, 11)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_max_width((ui.available_width() - 56.0).max(160.0));
+                ui.label(RichText::new(title).family(bold()).size(14.0).color(TEXT_BRIGHT));
+                if !desc.is_empty() {
+                    ui.label(RichText::new(desc).size(12.0).color(MUTED));
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if toggle_switch(ui, on, accent).changed() {
+                    changed = true;
+                }
+            });
+        });
+    });
+    ui.add_space(6.0);
+    changed
+}
+
+fn keycap(ui: &mut egui::Ui, label: &str) {
+    glass_frame(BG_INPUT, 6, Margin::symmetric(8, 3)).show(ui, |ui| {
+        ui.label(RichText::new(label).monospace().size(12.0).color(TEXT_BRIGHT));
+    });
+}
+
 fn primary_button(ui: &mut egui::Ui, text: &str, color: Color32) -> bool {
     ui.add_sized(
         [ui.available_width(), 40.0],
@@ -113,11 +165,56 @@ fn modal(ctx: &egui::Context, title: &str, width: f32, add: impl FnOnce(&mut egu
 impl App {
     pub fn ui_root(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let accent = self.accent();
+        // Sync UI zoom factor from Appearance settings
+        let target_zoom = self.settings.zoom_factor.clamp(0.85, 1.25);
+        if (ctx.zoom_factor() - target_zoom).abs() > 0.01 {
+            ctx.set_zoom_factor(target_zoom);
+        }
         // Paint the deep ambient glass backdrop behind all translucent panels
-        paint_glass_backdrop(&ctx.layer_painter(egui::LayerId::background()), ctx.content_rect());
+        paint_glass_backdrop_with(
+            &ctx.layer_painter(egui::LayerId::background()),
+            ctx.content_rect(),
+            self.settings.glass_intensity,
+            accent,
+        );
         self.window_focused = ctx.input(|i| i.focused);
         self.handle_events(&ctx);
         self.tick();
+
+        // Sync Push-to-Talk state & global Discord-style keyboard shortcuts
+        if let Some(v) = &self.voice {
+            if self.settings.push_to_talk {
+                let ptt_key = self.ptt_egui_key();
+                let down = ctx.input(|i| i.key_down(ptt_key));
+                v.ctl.ptt_pressed.store(down, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        if self.screen == Screen::Main && self.settings.enable_shortcuts {
+            let open_settings = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma));
+            let open_quick_dm = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K));
+            let toggle_mute = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::M));
+            let toggle_deafen = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::D));
+            if open_settings {
+                if matches!(self.modal, Some(Modal::Settings { .. })) {
+                    self.modal = None;
+                } else {
+                    self.open_settings(SettingsTab::Account);
+                }
+            } else if open_quick_dm {
+                self.modal = Some(Modal::NewDm { filter: String::new() });
+            } else if toggle_mute {
+                self.muted = !self.muted;
+                if !self.muted {
+                    self.deafened = false;
+                }
+                self.apply_voice_flags();
+            } else if toggle_deafen {
+                self.deafened = !self.deafened;
+                self.apply_voice_flags();
+            }
+        }
+
         match self.screen {
             Screen::Auth => self.auth_screen(ui),
             Screen::Connecting => self.connecting_screen(ui),
@@ -508,13 +605,18 @@ impl App {
     }
 
     fn guild_bar(&mut self, ui: &mut egui::Ui) {
+        let accent = self.accent();
+        let show_badges = self.settings.show_unread_badges;
         ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(
             ui,
             |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 // Home / DMs
-                let dm_mentions: u32 =
-                    self.dms.iter().map(|d| self.mention_counts.get(&d.channel_id).copied().unwrap_or(0)).sum();
+                let dm_mentions: u32 = if show_badges {
+                    self.dms.iter().map(|d| self.mention_counts.get(&d.channel_id).copied().unwrap_or(0)).sum()
+                } else {
+                    0
+                };
                 let r = Self::guild_icon(
                     ui,
                     Some(Icon::MessageCircle),
@@ -522,7 +624,7 @@ impl App {
                     self.view == View::Home,
                     false,
                     dm_mentions,
-                    ACCENT,
+                    accent,
                 );
                 if r.on_hover_text("ข้อความส่วนตัว").clicked() {
                     self.open_home();
@@ -534,8 +636,12 @@ impl App {
                     .servers
                     .iter()
                     .map(|s| {
-                        let unread = s.channels.iter().any(|c| self.unread.contains(&c.id));
-                        let m = s.channels.iter().map(|c| self.mention_counts.get(&c.id).copied().unwrap_or(0)).sum();
+                        let unread = show_badges && s.channels.iter().any(|c| self.unread.contains(&c.id));
+                        let m = if show_badges {
+                            s.channels.iter().map(|c| self.mention_counts.get(&c.id).copied().unwrap_or(0)).sum()
+                        } else {
+                            0
+                        };
                         (s.id, s.name.clone(), unread, m)
                     })
                     .collect();
@@ -547,7 +653,7 @@ impl App {
                         self.view == View::Server(id),
                         unread,
                         mentions,
-                        ACCENT,
+                        accent,
                     );
                     if r.on_hover_text(&name).clicked() {
                         self.open_server(id);
@@ -713,8 +819,13 @@ impl App {
                     self.user_color(uid),
                     AvatarOpts { status: Some(self.status_of(uid)), speaking: false, ring_bg: GLASS_RING },
                 );
-                let name_col = if selected || unread { TEXT_BRIGHT } else { MUTED };
-                let cs = self.users.get(&uid).map(|u| u.custom_status.clone()).unwrap_or_default();
+                let name_col =
+                    if selected || (unread && self.settings.show_unread_badges) { TEXT_BRIGHT } else { MUTED };
+                let cs = if self.settings.show_member_status {
+                    self.users.get(&uid).map(|u| u.custom_status.clone()).unwrap_or_default()
+                } else {
+                    String::new()
+                };
                 let y = if cs.is_empty() { row.center().y } else { row.center().y - 8.0 };
                 ui.painter().text(
                     pos2(row.left() + 46.0, y),
@@ -732,8 +843,10 @@ impl App {
                         MUTED,
                     );
                 }
-                if let Some(n) = self.mention_counts.get(&cid).copied().filter(|n| *n > 0) {
-                    badge(ui.painter(), pos2(row.right() - 16.0, row.center().y), n);
+                if self.settings.show_unread_badges {
+                    if let Some(n) = self.mention_counts.get(&cid).copied().filter(|n| *n > 0) {
+                        badge(ui.painter(), pos2(row.right() - 16.0, row.center().y), n);
+                    }
                 }
                 if resp.clicked() {
                     self.open_channel(cid);
@@ -842,7 +955,8 @@ impl App {
                         FontId::new(15.5, icon_font()),
                         MUTED,
                     );
-                    let col = if selected || unread { TEXT_BRIGHT } else { MUTED };
+                    let col =
+                        if selected || (unread && self.settings.show_unread_badges) { TEXT_BRIGHT } else { MUTED };
                     p.text(
                         pos2(row.left() + 34.0, row.center().y),
                         Align2::LEFT_CENTER,
@@ -850,15 +964,17 @@ impl App {
                         FontId::proportional(15.0),
                         col,
                     );
-                    if unread && !selected {
-                        p.rect_filled(
-                            Rect::from_center_size(pos2(row.left() - 6.0, row.center().y), vec2(6.0, 6.0)),
-                            3.0,
-                            TEXT_BRIGHT,
-                        );
-                    }
-                    if let Some(n) = self.mention_counts.get(&ch.id).copied().filter(|n| *n > 0) {
-                        badge(p, pos2(row.right() - 16.0, row.center().y), n);
+                    if self.settings.show_unread_badges {
+                        if unread && !selected {
+                            p.rect_filled(
+                                Rect::from_center_size(pos2(row.left() - 6.0, row.center().y), vec2(6.0, 6.0)),
+                                3.0,
+                                TEXT_BRIGHT,
+                            );
+                        }
+                        if let Some(n) = self.mention_counts.get(&ch.id).copied().filter(|n| *n > 0) {
+                            badge(p, pos2(row.right() - 16.0, row.center().y), n);
+                        }
                     }
                     if resp.clicked() {
                         self.open_channel(ch.id);
@@ -1004,18 +1120,8 @@ impl App {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if icon_button(ui, Icon::Settings, "ตั้งค่าผู้ใช้", TEXT).clicked() {
-                    self.modal = Some(Modal::Settings {
-                        tab: SettingsTab::Profile,
-                        display_name: me.display_name.clone(),
-                        about: me.about.clone(),
-                        custom_status: me.custom_status.clone(),
-                        color: me.color,
-                        email: self.my_email.clone(),
-                        email_pw: String::new(),
-                        old_pw: String::new(),
-                        new_pw: String::new(),
-                    });
+                if icon_button(ui, Icon::Settings, "ตั้งค่าผู้ใช้ (⌘,)", TEXT).clicked() {
+                    self.open_settings(SettingsTab::Account);
                 }
                 if icon_button(
                     ui,
@@ -1250,10 +1356,15 @@ impl App {
                     prev_day = day;
                     prev = None;
                 }
-                let grouped = m.reply_to.is_none()
+                let compact = self.settings.compact_mode;
+                let font_size = self.settings.chat_font_size;
+                let use_24h = self.settings.use_24h_time;
+                let accent = self.accent();
+                let grouped = !compact
+                    && m.reply_to.is_none()
                     && prev.is_some_and(|p| p.author_id == m.author_id && m.timestamp - p.timestamp < 420);
                 if !grouped {
-                    ui.add_space(12.0);
+                    ui.add_space(if compact { 3.0 } else { 12.0 });
                 }
                 let bg_idx = ui.painter().add(Shape::Noop);
                 let top = ui.cursor().top();
@@ -1263,41 +1374,46 @@ impl App {
                     || m.reply_to.as_ref().is_some_and(|r| r.author_id == me && m.author_id != me);
 
                 // reply preview line
-                if let Some(rp) = &m.reply_to {
-                    ui.horizontal(|ui| {
-                        ui.add_space(36.0);
-                        ui.label(icon_rt(Icon::Reply, 13.0, MUTED));
-                        avatar(
-                            ui,
-                            &self.user_name(rp.author_id),
-                            self.user_color(rp.author_id),
-                            16.0,
-                            ring(GLASS_RING),
-                        );
-                        ui.label(
-                            RichText::new(format!("@{}", self.user_name(rp.author_id)))
-                                .color(rgb(self.user_color(rp.author_id)))
-                                .size(13.0),
-                        );
-                        let snippet: String = rp.content.chars().take(80).collect();
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(if snippet.is_empty() {
-                                    format!("{}  ไฟล์แนบ", ic(Icon::Paperclip))
-                                } else {
-                                    snippet
-                                })
-                                .color(MUTED)
-                                .size(13.0),
-                            )
-                            .truncate(),
-                        );
-                    });
+                if self.settings.show_reply_preview {
+                    if let Some(rp) = &m.reply_to {
+                        ui.horizontal(|ui| {
+                            ui.add_space(if compact { 16.0 } else { 36.0 });
+                            ui.label(icon_rt(Icon::Reply, 13.0, MUTED));
+                            avatar(
+                                ui,
+                                &self.user_name(rp.author_id),
+                                self.user_color(rp.author_id),
+                                16.0,
+                                ring(GLASS_RING),
+                            );
+                            ui.label(
+                                RichText::new(format!("@{}", self.user_name(rp.author_id)))
+                                    .color(rgb(self.user_color(rp.author_id)))
+                                    .size(13.0),
+                            );
+                            let snippet: String = rp.content.chars().take(80).collect();
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(if snippet.is_empty() {
+                                        format!("{}  ไฟล์แนบ", ic(Icon::Paperclip))
+                                    } else {
+                                        snippet
+                                    })
+                                    .color(MUTED)
+                                    .size(13.0),
+                                )
+                                .truncate(),
+                            );
+                        });
+                    }
                 }
 
                 ui.horizontal_top(|ui| {
                     ui.add_space(16.0);
-                    if grouped {
+                    if compact {
+                        ui.label(RichText::new(short_time_with(m.timestamp, use_24h)).size(11.0).color(MUTED));
+                        ui.add_space(6.0);
+                    } else if grouped {
                         let (r, _) = ui.allocate_exact_size(vec2(40.0, 20.0), Sense::hover());
                         if ui.rect_contains_pointer(Rect::from_min_max(
                             pos2(ui.max_rect().left(), r.top()),
@@ -1306,11 +1422,12 @@ impl App {
                             ui.painter().text(
                                 r.center(),
                                 Align2::CENTER_CENTER,
-                                short_time(m.timestamp),
+                                short_time_with(m.timestamp, use_24h),
                                 FontId::proportional(10.5),
                                 MUTED,
                             );
                         }
+                        ui.add_space(14.0);
                     } else {
                         let r = avatar(
                             ui,
@@ -1322,8 +1439,8 @@ impl App {
                         if r.clicked() {
                             profile = Some((m.author_id, r.rect.right_top() + vec2(8.0, 0.0)));
                         }
+                        ui.add_space(14.0);
                     }
-                    ui.add_space(14.0);
                     ui.vertical(|ui| {
                         ui.set_max_width(ui.available_width() - 16.0);
                         if !grouped {
@@ -1333,7 +1450,7 @@ impl App {
                                     egui::Label::new(
                                         RichText::new(&name)
                                             .family(bold())
-                                            .size(15.5)
+                                            .size(font_size)
                                             .color(rgb(self.user_color(m.author_id))),
                                     )
                                     .sense(Sense::click()),
@@ -1341,25 +1458,31 @@ impl App {
                                 if r.clicked() {
                                     profile = Some((m.author_id, r.rect.right_top() + vec2(8.0, 0.0)));
                                 }
-                                if let Some(sid) = server_id {
-                                    match self.role_in(sid, m.author_id) {
-                                        Some(Role::Owner) => {
-                                            ui.label(icon_rt(Icon::Crown, 13.0, YELLOW))
-                                                .on_hover_text("เจ้าของเซิร์ฟเวอร์");
+                                if self.settings.show_role_badges {
+                                    if let Some(sid) = server_id {
+                                        match self.role_in(sid, m.author_id) {
+                                            Some(Role::Owner) => {
+                                                ui.label(icon_rt(Icon::Crown, 13.0, YELLOW))
+                                                    .on_hover_text("เจ้าของเซิร์ฟเวอร์");
+                                            }
+                                            Some(Role::Admin) => {
+                                                ui.label(
+                                                    RichText::new("ผู้ดูแล")
+                                                        .size(10.0)
+                                                        .family(bold())
+                                                        .color(Color32::WHITE)
+                                                        .background_color(accent),
+                                                );
+                                            }
+                                            _ => {}
                                         }
-                                        Some(Role::Admin) => {
-                                            ui.label(
-                                                RichText::new("ผู้ดูแล")
-                                                    .size(10.0)
-                                                    .family(bold())
-                                                    .color(Color32::WHITE)
-                                                    .background_color(ACCENT),
-                                            );
-                                        }
-                                        _ => {}
                                     }
                                 }
-                                ui.label(RichText::new(format_time(m.timestamp)).size(11.5).color(MUTED));
+                                if !compact {
+                                    ui.label(
+                                        RichText::new(format_time_with(m.timestamp, use_24h)).size(11.5).color(MUTED),
+                                    );
+                                }
                                 if m.pinned {
                                     ui.label(icon_rt(Icon::Pin, 12.0, MUTED)).on_hover_text("ปักหมุดแล้ว");
                                 }
@@ -1378,7 +1501,7 @@ impl App {
                                 cancel_edit = true;
                             }
                         } else if !m.content.is_empty() {
-                            if let Some(uid) = markdown::render(ui, &m.content, &mctx, 15.5) {
+                            if let Some(uid) = markdown::render(ui, &m.content, &mctx, font_size) {
                                 profile = Some((uid, ui.ctx().pointer_latest_pos().unwrap_or_default()));
                             }
                             if m.edited {
@@ -1399,8 +1522,8 @@ impl App {
                                             .size(14.0)
                                             .color(if mine { TEXT_BRIGHT } else { TEXT }),
                                     )
-                                    .fill(if mine { ACCENT.gamma_multiply(0.32) } else { BG_INPUT })
-                                    .stroke(Stroke::new(1.0_f32, if mine { ACCENT } else { GLASS_BORDER }))
+                                    .fill(if mine { accent.gamma_multiply(0.32) } else { BG_INPUT })
+                                    .stroke(Stroke::new(1.0_f32, if mine { accent } else { GLASS_BORDER }))
                                     .corner_radius(10);
                                     if ui.add(btn).on_hover_text(names.join(", ")).clicked() {
                                         action = Some(ClientMsg::React { message_id: m.id, emoji: r.emoji.clone() });
@@ -1542,7 +1665,7 @@ impl App {
 
     fn attachment_ui(&self, ui: &mut egui::Ui, a: &Attachment) {
         let url = a.url(&self.http_base);
-        if a.is_image() {
+        if a.is_image() && self.settings.auto_render_images {
             let img =
                 egui::Image::new(url.clone()).max_size(vec2(420.0, 320.0)).corner_radius(12).sense(Sense::click());
             let r = ui.add(img).on_hover_text(format!("{} — คลิกเพื่อเปิด", a.filename));
@@ -1572,8 +1695,13 @@ impl App {
         let title = self.channel_title(ch);
         let input_id = Id::unique("chat_input");
         let has_focus = ui.memory(|m| m.has_focus(input_id));
-        let send_now =
-            has_focus && self.editing.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        let send_now = has_focus
+            && self.editing.is_none()
+            && if self.settings.enter_to_send {
+                ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+            } else {
+                ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter))
+            };
 
         // ↑ on empty input edits your last message
         if has_focus && self.input.is_empty() && ui.input(|i| i.key_pressed(Key::ArrowUp)) {
@@ -1686,7 +1814,7 @@ impl App {
                         ui,
                         Icon::SendHorizontal,
                         "ส่งข้อความ",
-                        if self.input.trim().is_empty() && self.pending_file.is_none() { MUTED } else { ACCENT },
+                        if self.input.trim().is_empty() && self.pending_file.is_none() { MUTED } else { self.accent() },
                     )
                     .clicked()
                     {
@@ -1697,7 +1825,7 @@ impl App {
                     {
                         r.request_focus();
                     }
-                    if self.input != before && !self.input.trim().is_empty() {
+                    if self.settings.send_typing && self.input != before && !self.input.trim().is_empty() {
                         let due = self.last_typing_sent.is_none_or(|t| t.elapsed() > Duration::from_secs(3));
                         if due {
                             self.send(ClientMsg::Typing { channel_id: ch });
@@ -1767,7 +1895,11 @@ impl App {
             color,
             AvatarOpts { status: Some(status), speaking: self.is_speaking(uid), ring_bg: GLASS_RING },
         );
-        let cs = self.users.get(&uid).map(|u| u.custom_status.clone()).unwrap_or_default();
+        let cs = if self.settings.show_member_status {
+            self.users.get(&uid).map(|u| u.custom_status.clone()).unwrap_or_default()
+        } else {
+            String::new()
+        };
         let y = if cs.is_empty() || offline { row.center().y } else { row.center().y - 8.0 };
         let g = p.text(
             pos2(row.left() + 50.0, y),
@@ -1776,7 +1908,7 @@ impl App {
             FontId::proportional(15.0),
             if offline { MUTED } else { rgb(color) },
         );
-        if crown {
+        if crown && self.settings.show_role_badges {
             p.text(
                 pos2(g.right() + 6.0, y),
                 Align2::LEFT_CENTER,
@@ -1988,7 +2120,11 @@ impl App {
                                 .family(bold())
                                 .color(rgb(self.user_color(m.author_id))),
                         );
-                        ui.label(RichText::new(format_time(m.timestamp)).size(11.0).color(MUTED));
+                        ui.label(
+                            RichText::new(format_time_with(m.timestamp, self.settings.use_24h_time))
+                                .size(11.0)
+                                .color(MUTED),
+                        );
                     });
                     markdown::render(ui, &m.content, &mctx, 14.0);
                 });
@@ -2238,7 +2374,14 @@ impl App {
                                                     .family(bold())
                                                     .color(rgb(self.user_color(m.author_id))),
                                             );
-                                            ui.label(RichText::new(format_time(m.timestamp)).size(11.0).color(MUTED));
+                                            ui.label(
+                                                RichText::new(format_time_with(
+                                                    m.timestamp,
+                                                    self.settings.use_24h_time,
+                                                ))
+                                                .size(11.0)
+                                                .color(MUTED),
+                                            );
                                             if can_mod {
                                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                     if icon_button(ui, Icon::X, "ถอดหมุด", MUTED).clicked()
@@ -2493,147 +2636,905 @@ impl App {
                 let username = self.me.as_ref().map(|m| m.username.clone()).unwrap_or_default();
                 let current_email = self.my_email.clone();
                 let level = self.voice.as_ref().map(|v| v.ctl.level());
-                keep = modal_ok(ctx, "ตั้งค่าผู้ใช้", 640.0, |ui| {
+                let in_voice = self.voice_channel.is_some();
+                let accent = self.accent();
+                let mut voice_flags_dirty = false;
+                let mut restart_voice = false;
+                let mut refresh_audio = false;
+                let mut test_notify = false;
+                let mut reset_settings = false;
+                let mut new_status: Option<Status> = None;
+                let input_devs = self.input_devices.clone();
+                let output_devs = self.output_devices.clone();
+                let cur_status = self.my_status;
+
+                keep = modal_ok(ctx, "ตั้งค่าผู้ใช้", 860.0, |ui| {
+                    ui.set_min_height(560.0);
                     ui.horizontal_top(|ui| {
+                        // Left Discord-style categorized navigation sidebar
                         ui.vertical(|ui| {
-                            ui.set_width(156.0);
-                            for (t, label) in [
-                                (SettingsTab::Profile, "โปรไฟล์ของฉัน"),
-                                (SettingsTab::Account, "บัญชีของฉัน"),
-                                (SettingsTab::Voice, "เสียงและไมโครโฟน"),
-                            ] {
-                                if ui.add_sized([156.0, 32.0], egui::Button::selectable(*tab == t, label)).clicked() {
-                                    *tab = t;
+                            ui.set_width(210.0);
+                            ScrollArea::vertical().id_salt("settings_nav").max_height(560.0).show(ui, |ui| {
+                                let nav_item = |ui: &mut egui::Ui,
+                                                cur: &mut SettingsTab,
+                                                target: SettingsTab,
+                                                icon: Icon,
+                                                label: &str| {
+                                    let active = *cur == target;
+                                    let (rect, resp) = ui.allocate_exact_size(vec2(200.0, 32.0), Sense::click());
+                                    if active {
+                                        ui.painter().rect_filled(rect, 8.0, accent.gamma_multiply(0.28));
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            8.0,
+                                            Stroke::new(1.0_f32, accent.gamma_multiply(0.7)),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    } else if resp.hovered() {
+                                        ui.painter().rect_filled(rect, 8.0, BG_HOVER);
+                                    }
+                                    let col = if active { TEXT_BRIGHT } else { TEXT };
+                                    ui.painter().text(
+                                        pos2(rect.left() + 12.0, rect.center().y),
+                                        Align2::LEFT_CENTER,
+                                        ic(icon),
+                                        FontId::new(15.0, icon_font()),
+                                        if active { TEXT_BRIGHT } else { MUTED },
+                                    );
+                                    ui.painter().text(
+                                        pos2(rect.left() + 36.0, rect.center().y),
+                                        Align2::LEFT_CENTER,
+                                        label,
+                                        FontId::proportional(14.0),
+                                        col,
+                                    );
+                                    if resp.clicked() {
+                                        *cur = target;
+                                    }
+                                };
+
+                                section_label(ui, "การตั้งค่าผู้ใช้");
+                                ui.add_space(4.0);
+                                nav_item(ui, tab, SettingsTab::Account, Icon::User, "บัญชีของฉัน");
+                                nav_item(ui, tab, SettingsTab::Profile, Icon::IdCard, "โปรไฟล์");
+                                nav_item(ui, tab, SettingsTab::Privacy, Icon::Shield, "ความเป็นส่วนตัว");
+                                nav_item(ui, tab, SettingsTab::Activity, Icon::CircleDot, "สถานะออนไลน์");
+
+                                ui.add_space(10.0);
+                                ui.separator();
+                                ui.add_space(6.0);
+                                section_label(ui, "การตั้งค่าแอป");
+                                ui.add_space(4.0);
+                                nav_item(ui, tab, SettingsTab::Appearance, Icon::Palette, "รูปลักษณ์");
+                                nav_item(ui, tab, SettingsTab::Notifications, Icon::Bell, "การแจ้งเตือน");
+                                nav_item(ui, tab, SettingsTab::Voice, Icon::Mic, "เสียงและไมโครโฟน");
+                                nav_item(ui, tab, SettingsTab::TextAndImages, Icon::Image, "ข้อความและรูปภาพ");
+                                nav_item(ui, tab, SettingsTab::Keybinds, Icon::Keyboard, "คีย์ลัด");
+
+                                ui.add_space(10.0);
+                                ui.separator();
+                                ui.add_space(6.0);
+                                let action_item = |ui: &mut egui::Ui, icon: Icon, label: &str, col: Color32| -> bool {
+                                    let (rect, resp) = ui.allocate_exact_size(vec2(200.0, 32.0), Sense::click());
+                                    if resp.hovered() {
+                                        ui.painter().rect_filled(rect, 8.0, BG_HOVER);
+                                    }
+                                    ui.painter().text(
+                                        pos2(rect.left() + 12.0, rect.center().y),
+                                        Align2::LEFT_CENTER,
+                                        ic(icon),
+                                        FontId::new(15.0, icon_font()),
+                                        col,
+                                    );
+                                    ui.painter().text(
+                                        pos2(rect.left() + 36.0, rect.center().y),
+                                        Align2::LEFT_CENTER,
+                                        label,
+                                        FontId::proportional(14.0),
+                                        col,
+                                    );
+                                    resp.clicked()
+                                };
+                                if action_item(ui, Icon::RotateCcw, "รีเซ็ตการตั้งค่า", MUTED)
+                                {
+                                    reset_settings = true;
                                 }
-                            }
-                            ui.add_space(20.0);
-                            if ui
-                                .add_sized(
-                                    [156.0, 32.0],
-                                    egui::Button::new(RichText::new("ออกจากระบบ").color(RED)).frame(false),
-                                )
-                                .clicked()
-                            {
-                                logout = true;
-                            }
+                                if action_item(ui, Icon::LogOut, "ออกจากระบบ", RED) {
+                                    logout = true;
+                                }
+                                ui.add_space(10.0);
+                                ui.label(RichText::new("Kora v0.2.0").size(11.0).color(MUTED));
+                            });
                         });
+
                         ui.separator();
-                        ui.vertical(|ui| match tab {
-                            SettingsTab::Profile => {
-                                field_label(ui, "ชื่อที่แสดง");
-                                text_field(ui, display_name, &username, false);
-                                ui.add_space(8.0);
-                                field_label(ui, "สถานะข้อความ");
-                                text_field(ui, custom_status, "กำลังทำอะไรอยู่?", false);
-                                ui.add_space(8.0);
-                                field_label(ui, "เกี่ยวกับฉัน");
-                                ui.add(TextEdit::multiline(about).desired_rows(3).desired_width(f32::INFINITY));
-                                ui.add_space(8.0);
-                                field_label(ui, "สีโปรไฟล์");
-                                ui.horizontal_wrapped(|ui| {
-                                    for c in PROFILE_COLORS {
-                                        let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
-                                        ui.painter().circle_filled(r.center(), 13.0, rgb(c));
-                                        if *color == c {
-                                            ui.painter().circle_stroke(
-                                                r.center(),
-                                                13.0,
-                                                Stroke::new(2.5_f32, Color32::WHITE),
+
+                        // Right scrollable settings content pane
+                        ui.vertical(|ui| {
+                            ui.set_width(600.0);
+                            ScrollArea::vertical().id_salt("settings_body").max_height(560.0).show(ui, |ui| {
+                                ui.set_width(580.0);
+                                match tab {
+                                    SettingsTab::Account => {
+                                        ui.label(
+                                            RichText::new("บัญชีของฉัน").size(18.0).family(bold()).color(TEXT_BRIGHT),
+                                        );
+                                        ui.add_space(10.0);
+                                        // Discord-style account overview card
+                                        glass_frame(BG_USERBAR, 14, Margin::same(0)).show(ui, |ui| {
+                                            let (banner, _) = ui
+                                                .allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+                                            ui.painter().rect_filled(
+                                                banner,
+                                                CornerRadius { nw: 14, ne: 14, sw: 0, se: 0 },
+                                                rgb(*color).gamma_multiply(0.75),
                                             );
-                                        }
-                                        if resp.clicked() {
-                                            *color = c;
+                                            Frame::new().inner_margin(Margin::same(14)).show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    let disp = if display_name.trim().is_empty() {
+                                                        username.as_str()
+                                                    } else {
+                                                        display_name.as_str()
+                                                    };
+                                                    avatar(
+                                                        ui,
+                                                        disp,
+                                                        *color,
+                                                        48.0,
+                                                        AvatarOpts {
+                                                            status: Some(cur_status),
+                                                            speaking: false,
+                                                            ring_bg: GLASS_RING,
+                                                        },
+                                                    );
+                                                    ui.add_space(8.0);
+                                                    ui.vertical(|ui| {
+                                                        ui.label(
+                                                            RichText::new(disp)
+                                                                .size(17.0)
+                                                                .family(bold())
+                                                                .color(TEXT_BRIGHT),
+                                                        );
+                                                        ui.label(RichText::new(format!("@{username}")).color(MUTED));
+                                                    });
+                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                        if ui.button("แก้ไขโปรไฟล์").clicked() {
+                                                            *tab = SettingsTab::Profile;
+                                                        }
+                                                    });
+                                                });
+                                            });
+                                        });
+                                        ui.add_space(12.0);
+                                        // Recovery email section
+                                        glass_frame(BG_USERBAR, 14, Margin::same(14)).show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(icon_rt(Icon::Mail, 15.0, accent));
+                                                ui.label(
+                                                    RichText::new("อีเมลสำหรับกู้คืนรหัสผ่าน")
+                                                        .family(bold())
+                                                        .color(TEXT_BRIGHT),
+                                                );
+                                            });
+                                            ui.add_space(4.0);
+                                            if current_email.is_empty() {
+                                                ui.label(
+                                                    RichText::new("ยังไม่ได้ผูกอีเมล — แนะนำให้เพิ่มไว้สำหรับกู้คืนรหัสผ่าน")
+                                                        .color(YELLOW)
+                                                        .size(12.0),
+                                                );
+                                            } else {
+                                                ui.label(
+                                                    RichText::new(format!("อีเมลปัจจุบัน: {current_email}"))
+                                                        .color(MUTED)
+                                                        .size(12.5),
+                                                );
+                                            }
+                                            ui.add_space(8.0);
+                                            field_label(ui, "อีเมลใหม่");
+                                            text_field(ui, email, "name@example.com", false);
+                                            ui.add_space(6.0);
+                                            field_label(ui, "รหัสผ่านปัจจุบัน (ยืนยันตัวตน)");
+                                            text_field(ui, email_pw, "", true);
+                                            ui.add_space(10.0);
+                                            if primary_button(ui, "บันทึกอีเมล", BG_SELECTED) {
+                                                send = Some(ClientMsg::UpdateEmail {
+                                                    email: email.clone(),
+                                                    password: email_pw.clone(),
+                                                });
+                                                email_pw.clear();
+                                            }
+                                        });
+                                        ui.add_space(12.0);
+                                        // Password section
+                                        glass_frame(BG_USERBAR, 14, Margin::same(14)).show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(icon_rt(Icon::Lock, 15.0, accent));
+                                                ui.label(
+                                                    RichText::new("เปลี่ยนรหัสผ่าน").family(bold()).color(TEXT_BRIGHT),
+                                                );
+                                            });
+                                            ui.add_space(8.0);
+                                            field_label(ui, "รหัสผ่านปัจจุบัน");
+                                            text_field(ui, old_pw, "", true);
+                                            ui.add_space(6.0);
+                                            field_label(ui, "รหัสผ่านใหม่");
+                                            text_field(ui, new_pw, "อย่างน้อย 6 ตัวอักษร", true);
+                                            ui.add_space(10.0);
+                                            if primary_button(ui, "เปลี่ยนรหัสผ่าน", accent)
+                                            {
+                                                send = Some(ClientMsg::ChangePassword {
+                                                    old: old_pw.clone(),
+                                                    new: new_pw.clone(),
+                                                });
+                                                old_pw.clear();
+                                                new_pw.clear();
+                                            }
+                                        });
+                                    }
+                                    SettingsTab::Profile => {
+                                        ui.label(RichText::new("โปรไฟล์").size(18.0).family(bold()).color(TEXT_BRIGHT));
+                                        ui.add_space(10.0);
+                                        // Live profile preview
+                                        glass_frame(BG_USERBAR, 14, Margin::same(0)).show(ui, |ui| {
+                                            let (banner, _) = ui
+                                                .allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
+                                            ui.painter().rect_filled(
+                                                banner,
+                                                CornerRadius { nw: 14, ne: 14, sw: 0, se: 0 },
+                                                rgb(*color).gamma_multiply(0.78),
+                                            );
+                                            Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    let preview_name = if display_name.trim().is_empty() {
+                                                        username.as_str()
+                                                    } else {
+                                                        display_name.as_str()
+                                                    };
+                                                    avatar(
+                                                        ui,
+                                                        preview_name,
+                                                        *color,
+                                                        44.0,
+                                                        AvatarOpts {
+                                                            status: Some(cur_status),
+                                                            speaking: false,
+                                                            ring_bg: GLASS_RING,
+                                                        },
+                                                    );
+                                                    ui.add_space(8.0);
+                                                    ui.vertical(|ui| {
+                                                        ui.label(
+                                                            RichText::new(preview_name)
+                                                                .size(16.0)
+                                                                .family(bold())
+                                                                .color(TEXT_BRIGHT),
+                                                        );
+                                                        if !custom_status.trim().is_empty() {
+                                                            ui.label(
+                                                                RichText::new(custom_status.as_str())
+                                                                    .size(12.0)
+                                                                    .color(MUTED),
+                                                            );
+                                                        } else {
+                                                            ui.label(
+                                                                RichText::new(format!("@{username}"))
+                                                                    .size(12.0)
+                                                                    .color(MUTED),
+                                                            );
+                                                        }
+                                                    });
+                                                });
+                                                if !about.trim().is_empty() {
+                                                    ui.add_space(6.0);
+                                                    ui.label(RichText::new(about.as_str()).size(12.5).color(TEXT));
+                                                }
+                                            });
+                                        });
+                                        ui.add_space(12.0);
+                                        field_label(ui, "ชื่อที่แสดง");
+                                        text_field(ui, display_name, &username, false);
+                                        ui.add_space(8.0);
+                                        field_label(ui, "สถานะข้อความ");
+                                        text_field(ui, custom_status, "กำลังทำอะไรอยู่?", false);
+                                        ui.add_space(8.0);
+                                        field_label(ui, "เกี่ยวกับฉัน");
+                                        ui.add(TextEdit::multiline(about).desired_rows(3).desired_width(f32::INFINITY));
+                                        ui.add_space(8.0);
+                                        field_label(ui, "สีโปรไฟล์");
+                                        ui.horizontal_wrapped(|ui| {
+                                            for c in PROFILE_COLORS {
+                                                let (r, resp) =
+                                                    ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+                                                ui.painter().circle_filled(r.center(), 13.0, rgb(c));
+                                                if *color == c {
+                                                    ui.painter().circle_stroke(
+                                                        r.center(),
+                                                        14.0,
+                                                        Stroke::new(2.5_f32, Color32::WHITE),
+                                                    );
+                                                }
+                                                if resp.clicked() {
+                                                    *color = c;
+                                                }
+                                            }
+                                        });
+                                        ui.add_space(14.0);
+                                        if primary_button(ui, "บันทึกการเปลี่ยนแปลง", accent)
+                                        {
+                                            send = Some(ClientMsg::UpdateProfile {
+                                                display_name: display_name.clone(),
+                                                about: about.clone(),
+                                                custom_status: custom_status.clone(),
+                                                color: *color,
+                                            });
+                                            self.toast = Some(("บันทึกแล้ว!".into(), std::time::Instant::now(), false));
                                         }
                                     }
-                                });
-                                ui.add_space(14.0);
-                                if primary_button(ui, "บันทึกการเปลี่ยนแปลง", ACCENT) {
-                                    send = Some(ClientMsg::UpdateProfile {
-                                        display_name: display_name.clone(),
-                                        about: about.clone(),
-                                        custom_status: custom_status.clone(),
-                                        color: *color,
-                                    });
-                                    self.toast = Some(("บันทึกแล้ว!".into(), std::time::Instant::now(), false));
-                                }
-                            }
-                            SettingsTab::Account => {
-                                field_label(ui, "ชื่อผู้ใช้");
-                                ui.label(RichText::new(&username).color(TEXT_BRIGHT).size(16.0));
-                                ui.add_space(6.0);
-                                if current_email.is_empty() {
-                                    ui.label(
-                                        RichText::new("ยังไม่ได้ผูกอีเมล — แนะนำให้เพิ่มไว้สำหรับกู้คืนรหัสผ่าน")
-                                            .color(YELLOW)
-                                            .size(12.0),
-                                    );
-                                } else {
-                                    ui.label(
-                                        RichText::new(format!("อีเมลปัจจุบัน: {current_email}")).color(MUTED).size(12.5),
-                                    );
-                                }
-                                ui.add_space(10.0);
-                                field_label(ui, "อีเมลสำหรับกู้คืนรหัสผ่าน");
-                                text_field(ui, email, "name@example.com", false);
-                                ui.add_space(6.0);
-                                field_label(ui, "รหัสผ่านปัจจุบัน (ยืนยันเพื่อบันทึกอีเมล)");
-                                text_field(ui, email_pw, "", true);
-                                ui.add_space(8.0);
-                                if primary_button(ui, "บันทึกอีเมล", BG_SELECTED) {
-                                    send = Some(ClientMsg::UpdateEmail {
-                                        email: email.clone(),
-                                        password: email_pw.clone(),
-                                    });
-                                    email_pw.clear();
-                                }
-                                ui.add_space(12.0);
-                                ui.separator();
-                                ui.add_space(8.0);
-                                field_label(ui, "รหัสผ่านปัจจุบัน");
-                                text_field(ui, old_pw, "", true);
-                                ui.add_space(6.0);
-                                field_label(ui, "รหัสผ่านใหม่");
-                                text_field(ui, new_pw, "อย่างน้อย 6 ตัวอักษร", true);
-                                ui.add_space(10.0);
-                                if primary_button(ui, "เปลี่ยนรหัสผ่าน", ACCENT) {
-                                    send = Some(ClientMsg::ChangePassword {
-                                        old: old_pw.clone(),
-                                        new: new_pw.clone(),
-                                    });
-                                    old_pw.clear();
-                                    new_pw.clear();
-                                }
-                            }
-                            SettingsTab::Voice => {
-                                ui.label(
-                                    RichText::new("ใช้ไมค์และลำโพงเริ่มต้นของระบบ (การตั้งค่าระบบ → เสียง)").color(TEXT),
-                                );
-                                ui.add_space(6.0);
-                                ui.label(
-                                    RichText::new("• แนะนำให้ใส่หูฟังเพื่อไม่ให้เสียงสะท้อน\n• ระบบส่งเสียงเฉพาะตอนพูด\n• ครั้งแรก macOS จะถามสิทธิ์ใช้ไมโครโฟน ให้กดอนุญาต")
-                                        .color(MUTED),
-                                );
-                                ui.add_space(10.0);
-                                field_label(ui, "ระดับเสียงไมค์");
-                                match level {
-                                    Some(l) => {
-                                        let (r, _) =
-                                            ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
-                                        ui.painter().rect_filled(r, 5.0, BG_INPUT);
-                                        ui.painter().rect_filled(
-                                            Rect::from_min_size(r.min, vec2((l * 8.0).clamp(0.0, 1.0) * r.width(), 10.0)),
-                                            5.0,
-                                            GREEN,
+                                    SettingsTab::Privacy => {
+                                        ui.label(
+                                            RichText::new("ความเป็นส่วนตัวและความปลอดภัย")
+                                                .size(18.0)
+                                                .family(bold())
+                                                .color(TEXT_BRIGHT),
+                                        );
+                                        ui.add_space(10.0);
+                                        toggle_row(
+                                            ui,
+                                            "แสดงสถานะกำลังพิมพ์",
+                                            "แสดงให้สมาชิกอื่นเห็นเมื่อคุณกำลังพิมพ์ข้อความในห้อง",
+                                            &mut self.settings.send_typing,
+                                            accent,
+                                        );
+                                        toggle_row(
+                                            ui,
+                                            "ซ่อนเนื้อหาข้อความในการแจ้งเตือน",
+                                            "แสดงเพียงข้อความ \"มีข้อความใหม่\" บนแบนเนอร์ macOS เพื่อความเป็นส่วนตัว",
+                                            &mut self.settings.hide_notif_preview,
+                                            accent,
+                                        );
+                                        toggle_row(
+                                            ui,
+                                            "ยืนยันก่อนลบหรือออกจากห้อง/เซิร์ฟเวอร์",
+                                            "แสดงหน้าต่างยืนยันก่อนดำเนินการที่แก้ไขย้อนกลับไม่ได้",
+                                            &mut self.settings.confirm_destructive,
+                                            accent,
                                         );
                                     }
-                                    None => {
-                                        ui.label(RichText::new("เข้าห้องเสียงก่อนเพื่อทดสอบไมค์").color(MUTED));
+                                    SettingsTab::Activity => {
+                                        ui.label(
+                                            RichText::new("สถานะออนไลน์").size(18.0).family(bold()).color(TEXT_BRIGHT),
+                                        );
+                                        ui.add_space(10.0);
+                                        for (st, desc) in [
+                                            (Status::Online, "แสดงว่าพร้อมใช้งานและรับการแจ้งเตือนตามปกติ"),
+                                            (Status::Idle, "แสดงว่าไม่อยู่หน้าจอชั่วคราว"),
+                                            (Status::Dnd, "ปิดการแจ้งเตือนแบนเนอร์ทั้งหมดชั่วคราว"),
+                                            (Status::Invisible, "แสดงเป็นออฟไลน์ต่อผู้อื่น แต่ยังใช้งานแชทได้ปกติ"),
+                                        ] {
+                                            let selected = cur_status == st;
+                                            let r = glass_frame(
+                                                if selected { accent.gamma_multiply(0.22) } else { BG_USERBAR },
+                                                12,
+                                                Margin::symmetric(14, 10),
+                                            )
+                                            .stroke(Stroke::new(1.0_f32, if selected { accent } else { GLASS_BORDER }))
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                ui.horizontal(|ui| {
+                                                    let (dot, _) =
+                                                        ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                                                    ui.painter().circle_filled(dot.center(), 5.5, status_color(st));
+                                                    ui.vertical(|ui| {
+                                                        ui.label(
+                                                            RichText::new(st.label()).family(bold()).color(TEXT_BRIGHT),
+                                                        );
+                                                        ui.label(RichText::new(desc).size(12.0).color(MUTED));
+                                                    });
+                                                });
+                                            });
+                                            if ui
+                                                .interact(
+                                                    r.response.rect,
+                                                    Id::unique(("act_st", st as u8)),
+                                                    Sense::click(),
+                                                )
+                                                .clicked()
+                                            {
+                                                new_status = Some(st);
+                                            }
+                                            ui.add_space(6.0);
+                                        }
+                                        ui.add_space(6.0);
+                                        glass_frame(BG_USERBAR, 12, Margin::same(14)).show(ui, |ui| {
+                                            field_label(ui, "สถานะข้อความด่วน");
+                                            text_field(ui, custom_status, "กำลังทำอะไรอยู่?", false);
+                                            ui.add_space(8.0);
+                                            ui.horizontal(|ui| {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new("บันทึกสถานะ")
+                                                                .color(Color32::WHITE)
+                                                                .family(bold()),
+                                                        )
+                                                        .fill(accent)
+                                                        .corner_radius(8),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    send = Some(ClientMsg::UpdateProfile {
+                                                        display_name: display_name.clone(),
+                                                        about: about.clone(),
+                                                        custom_status: custom_status.clone(),
+                                                        color: *color,
+                                                    });
+                                                    self.toast = Some((
+                                                        "อัปเดตสถานะแล้ว!".into(),
+                                                        std::time::Instant::now(),
+                                                        false,
+                                                    ));
+                                                }
+                                                if !custom_status.is_empty() && ui.button("ล้างสถานะ").clicked()
+                                                {
+                                                    custom_status.clear();
+                                                    send = Some(ClientMsg::UpdateProfile {
+                                                        display_name: display_name.clone(),
+                                                        about: about.clone(),
+                                                        custom_status: String::new(),
+                                                        color: *color,
+                                                    });
+                                                }
+                                            });
+                                        });
+                                    }
+                                    SettingsTab::Appearance => {
+                                        ui.label(RichText::new("รูปลักษณ์").size(18.0).family(bold()).color(TEXT_BRIGHT));
+                                        ui.add_space(10.0);
+                                        // Accent color selector
+                                        glass_frame(BG_USERBAR, 12, Margin::same(14)).show(ui, |ui| {
+                                            field_label(ui, "สีหลักของธีม (Accent)");
+                                            ui.add_space(4.0);
+                                            ui.horizontal_wrapped(|ui| {
+                                                for (name, hex) in ACCENT_PRESETS {
+                                                    let active = self.settings.accent_color == hex;
+                                                    let btn = egui::Button::new(
+                                                        RichText::new(name).size(12.5).color(TEXT_BRIGHT),
+                                                    )
+                                                    .fill(if active { rgb(hex).gamma_multiply(0.35) } else { BG_INPUT })
+                                                    .stroke(Stroke::new(
+                                                        if active { 1.5_f32 } else { 1.0_f32 },
+                                                        if active { rgb(hex) } else { GLASS_BORDER },
+                                                    ))
+                                                    .corner_radius(10);
+                                                    if ui.add(btn).clicked() {
+                                                        self.settings.accent_color = hex;
+                                                    }
+                                                }
+                                            });
+                                            ui.add_space(12.0);
+                                            field_label(ui, "ความเข้มแสงพื้นหลังกระจก (Glass Glow)");
+                                            ui.add(
+                                                egui::Slider::new(&mut self.settings.glass_intensity, 0.3..=1.6)
+                                                    .show_value(true)
+                                                    .fixed_decimals(2),
+                                            );
+                                        });
+                                        ui.add_space(8.0);
+                                        // Chat layout & typography
+                                        glass_frame(BG_USERBAR, 12, Margin::same(14)).show(ui, |ui| {
+                                            field_label(ui, "รูปแบบการแสดงข้อความ");
+                                            ui.horizontal(|ui| {
+                                                ui.selectable_value(
+                                                    &mut self.settings.compact_mode,
+                                                    false,
+                                                    "สบายตา (Cozy)",
+                                                );
+                                                ui.selectable_value(
+                                                    &mut self.settings.compact_mode,
+                                                    true,
+                                                    "กะทัดรัด (Compact)",
+                                                );
+                                            });
+                                            ui.add_space(10.0);
+                                            field_label(ui, "ขนาดตัวอักษรแชท");
+                                            ui.add(
+                                                egui::Slider::new(&mut self.settings.chat_font_size, 13.0..=20.0)
+                                                    .suffix(" px")
+                                                    .fixed_decimals(1),
+                                            );
+                                            ui.add_space(6.0);
+                                            glass_frame(BG_CHAT, 10, Margin::same(10)).show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                ui.label(
+                                                    RichText::new("ตัวอย่างข้อความแชทภาษาไทยบน Kora")
+                                                        .size(self.settings.chat_font_size)
+                                                        .color(TEXT),
+                                                );
+                                            });
+                                            ui.add_space(10.0);
+                                            field_label(ui, "ขนาดการซูมหน้าจอ (Zoom)");
+                                            ui.add(
+                                                egui::Slider::new(&mut self.settings.zoom_factor, 0.85..=1.25)
+                                                    .fixed_decimals(2),
+                                            );
+                                            ui.add_space(10.0);
+                                            field_label(ui, "รูปแบบเวลา");
+                                            ui.horizontal(|ui| {
+                                                ui.selectable_value(
+                                                    &mut self.settings.use_24h_time,
+                                                    true,
+                                                    "24 ชั่วโมง (14:30)",
+                                                );
+                                                ui.selectable_value(
+                                                    &mut self.settings.use_24h_time,
+                                                    false,
+                                                    "12 ชั่วโมง (02:30 PM)",
+                                                );
+                                            });
+                                        });
+                                    }
+                                    SettingsTab::Notifications => {
+                                        ui.label(
+                                            RichText::new("การแจ้งเตือน").size(18.0).family(bold()).color(TEXT_BRIGHT),
+                                        );
+                                        ui.add_space(10.0);
+                                        toggle_row(
+                                            ui,
+                                            "เปิดการแจ้งเตือนบนเดสก์ท็อป",
+                                            "แสดงแบนเนอร์แจ้งเตือนของ macOS เมื่อไม่ได้เปิดหน้าต่างแอปอยู่",
+                                            &mut self.settings.notifications_enabled,
+                                            accent,
+                                        );
+                                        toggle_row(
+                                            ui,
+                                            "แจ้งเตือนข้อความส่วนตัว (DM)",
+                                            "แจ้งเตือนเมื่อมีคนส่งข้อความส่วนตัวถึงคุณ",
+                                            &mut self.settings.notify_dm,
+                                            accent,
+                                        );
+                                        toggle_row(
+                                            ui,
+                                            "แจ้งเตือนเมื่อถูก @แท็ก หรือตอบกลับ",
+                                            "แจ้งเตือนเมื่อมีคนแท็กชื่อคุณ @everyone หรือตอบกลับข้อความของคุณ",
+                                            &mut self.settings.notify_mentions,
+                                            accent,
+                                        );
+                                        toggle_row(
+                                            ui,
+                                            "แจ้งเตือนทุกข้อความใหม่ในห้อง",
+                                            "แจ้งเตือนแม้ไม่ได้ถูกแท็ก (อาจมีการแจ้งเตือนบ่อย)",
+                                            &mut self.settings.notify_all_messages,
+                                            accent,
+                                        );
+                                        toggle_row(
+                                            ui,
+                                            "แสดงป้ายข้อความยังไม่อ่าน",
+                                            "แสดงจุดและตัวเลขสีแดงบนไอคอนเซิร์ฟเวอร์และรายชื่อห้อง",
+                                            &mut self.settings.show_unread_badges,
+                                            accent,
+                                        );
+                                        ui.add_space(4.0);
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(format!("{}  ทดสอบการแจ้งเตือน", ic(Icon::Bell)))
+                                                        .color(TEXT_BRIGHT),
+                                                )
+                                                .fill(BG_INPUT)
+                                                .corner_radius(10),
+                                            )
+                                            .clicked()
+                                        {
+                                            test_notify = true;
+                                        }
+                                    }
+                                    SettingsTab::Voice => {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new("เสียงและไมโครโฟน")
+                                                    .size(18.0)
+                                                    .family(bold())
+                                                    .color(TEXT_BRIGHT),
+                                            );
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                if icon_button(ui, Icon::RefreshCw, "รีเฟรชรายการอุปกรณ์เสียง", MUTED)
+                                                    .clicked()
+                                                {
+                                                    refresh_audio = true;
+                                                }
+                                            });
+                                        });
+                                        ui.add_space(10.0);
+                                        glass_frame(BG_USERBAR, 12, Margin::same(14)).show(ui, |ui| {
+                                            field_label(ui, "อุปกรณ์ไมโครโฟน (Input Device)");
+                                            let cur_in = if self.settings.input_device.is_empty() {
+                                                "ค่าเริ่มต้นของระบบ"
+                                            } else {
+                                                self.settings.input_device.as_str()
+                                            };
+                                            egui::ComboBox::from_id_salt("in_dev")
+                                                .width(ui.available_width())
+                                                .selected_text(cur_in)
+                                                .show_ui(ui, |ui| {
+                                                    if ui
+                                                        .selectable_value(
+                                                            &mut self.settings.input_device,
+                                                            String::new(),
+                                                            "ค่าเริ่มต้นของระบบ",
+                                                        )
+                                                        .changed()
+                                                    {
+                                                        restart_voice = true;
+                                                    }
+                                                    for d in &input_devs {
+                                                        if ui
+                                                            .selectable_value(
+                                                                &mut self.settings.input_device,
+                                                                d.clone(),
+                                                                d,
+                                                            )
+                                                            .changed()
+                                                        {
+                                                            restart_voice = true;
+                                                        }
+                                                    }
+                                                });
+                                            ui.add_space(10.0);
+                                            field_label(ui, "อุปกรณ์ลำโพง / หูฟัง (Output Device)");
+                                            let cur_out = if self.settings.output_device.is_empty() {
+                                                "ค่าเริ่มต้นของระบบ"
+                                            } else {
+                                                self.settings.output_device.as_str()
+                                            };
+                                            egui::ComboBox::from_id_salt("out_dev")
+                                                .width(ui.available_width())
+                                                .selected_text(cur_out)
+                                                .show_ui(ui, |ui| {
+                                                    if ui
+                                                        .selectable_value(
+                                                            &mut self.settings.output_device,
+                                                            String::new(),
+                                                            "ค่าเริ่มต้นของระบบ",
+                                                        )
+                                                        .changed()
+                                                    {
+                                                        restart_voice = true;
+                                                    }
+                                                    for d in &output_devs {
+                                                        if ui
+                                                            .selectable_value(
+                                                                &mut self.settings.output_device,
+                                                                d.clone(),
+                                                                d,
+                                                            )
+                                                            .changed()
+                                                        {
+                                                            restart_voice = true;
+                                                        }
+                                                    }
+                                                });
+                                            ui.add_space(12.0);
+                                            field_label(ui, "ระดับเสียงไมโครโฟน (Input Volume)");
+                                            let mut in_pct = (self.settings.input_volume * 100.0).round();
+                                            if ui.add(egui::Slider::new(&mut in_pct, 0.0..=200.0).suffix("%")).changed()
+                                            {
+                                                self.settings.input_volume = in_pct / 100.0;
+                                                voice_flags_dirty = true;
+                                            }
+                                            ui.add_space(8.0);
+                                            field_label(ui, "ระดับเสียงลำโพง (Output Volume)");
+                                            let mut out_pct = (self.settings.output_volume * 100.0).round();
+                                            if ui
+                                                .add(egui::Slider::new(&mut out_pct, 0.0..=200.0).suffix("%"))
+                                                .changed()
+                                            {
+                                                self.settings.output_volume = out_pct / 100.0;
+                                                voice_flags_dirty = true;
+                                            }
+                                        });
+                                        ui.add_space(8.0);
+                                        glass_frame(BG_USERBAR, 12, Margin::same(14)).show(ui, |ui| {
+                                            field_label(ui, "โหมดการรับเสียง (Input Mode)");
+                                            ui.horizontal(|ui| {
+                                                if ui
+                                                    .selectable_value(
+                                                        &mut self.settings.push_to_talk,
+                                                        false,
+                                                        "ตรวจจับเสียงพูดอัตโนมัติ (Voice Activity)",
+                                                    )
+                                                    .changed()
+                                                {
+                                                    voice_flags_dirty = true;
+                                                }
+                                                if ui
+                                                    .selectable_value(
+                                                        &mut self.settings.push_to_talk,
+                                                        true,
+                                                        "กดปุ่มเพื่อพูด (Push to Talk)",
+                                                    )
+                                                    .changed()
+                                                {
+                                                    voice_flags_dirty = true;
+                                                }
+                                            });
+                                            ui.add_space(10.0);
+                                            if self.settings.push_to_talk {
+                                                field_label(ui, "ปุ่มสำหรับ Push to Talk");
+                                                egui::ComboBox::from_id_salt("ptt_key")
+                                                    .selected_text(&self.settings.ptt_key)
+                                                    .show_ui(ui, |ui| {
+                                                        for k in ["F2", "F4", "F8", "Space", "Tab"] {
+                                                            ui.selectable_value(
+                                                                &mut self.settings.ptt_key,
+                                                                k.to_string(),
+                                                                k,
+                                                            );
+                                                        }
+                                                    });
+                                            } else {
+                                                field_label(ui, "ความไวในการตรวจจับเสียงพูด (VAD Threshold)");
+                                                if ui
+                                                    .add(
+                                                        egui::Slider::new(
+                                                            &mut self.settings.vad_threshold,
+                                                            0.002..=0.06,
+                                                        )
+                                                        .fixed_decimals(3),
+                                                    )
+                                                    .changed()
+                                                {
+                                                    voice_flags_dirty = true;
+                                                }
+                                            }
+                                            ui.add_space(10.0);
+                                            field_label(ui, "ระดับเสียงไมค์สด");
+                                            match level {
+                                                Some(l) => {
+                                                    let (r, _) = ui.allocate_exact_size(
+                                                        vec2(ui.available_width(), 12.0),
+                                                        Sense::hover(),
+                                                    );
+                                                    ui.painter().rect_filled(r, 6.0, BG_INPUT);
+                                                    let lvl = (l * 8.0).clamp(0.0, 1.0);
+                                                    let thresh_x = r.left()
+                                                        + (self.settings.vad_threshold * 8.0).clamp(0.0, 1.0)
+                                                            * r.width();
+                                                    ui.painter().rect_filled(
+                                                        Rect::from_min_size(r.min, vec2(lvl * r.width(), 12.0)),
+                                                        6.0,
+                                                        if l > self.settings.vad_threshold { GREEN } else { YELLOW },
+                                                    );
+                                                    ui.painter().vline(
+                                                        thresh_x,
+                                                        r.y_range(),
+                                                        Stroke::new(2.0_f32, Color32::WHITE),
+                                                    );
+                                                }
+                                                None => {
+                                                    ui.label(
+                                                        RichText::new("เข้าห้องเสียงก่อนเพื่อทดสอบไมค์และดูระดับเสียงสด")
+                                                            .color(MUTED),
+                                                    );
+                                                }
+                                            }
+                                            if in_voice {
+                                                ui.add_space(8.0);
+                                                if ui.button("รีเชื่อมต่ออุปกรณ์เสียง").clicked()
+                                                {
+                                                    restart_voice = true;
+                                                }
+                                            }
+                                        });
+                                    }
+                                    SettingsTab::TextAndImages => {
+                                        ui.label(
+                                            RichText::new("ข้อความและรูปภาพ")
+                                                .size(18.0)
+                                                .family(bold())
+                                                .color(TEXT_BRIGHT),
+                                        );
+                                        ui.add_space(10.0);
+                                        toggle_row(
+                                            ui,
+                                            "แสดงรูปภาพอัตโนมัติในแชท",
+                                            "โหลดและแสดงตัวอย่างรูปภาพที่ส่งในแชททันที (ถ้าปิดจะแสดงเป็นไฟล์ให้คลิกเปิด)",
+                                            &mut self.settings.auto_render_images,
+                                            accent,
+                                        );
+                                        toggle_row(
+                                            ui,
+                                            "แสดงพรีวิวข้อความที่ตอบกลับ",
+                                            "แสดงตัวอย่างข้อความต้นทางเหนือข้อความที่ตอบกลับ",
+                                            &mut self.settings.show_reply_preview,
+                                            accent,
+                                        );
+                                        toggle_row(
+                                            ui,
+                                            "แสดงสถานะข้อความของสมาชิก",
+                                            "แสดง Custom Status ใต้ชื่อผู้ใช้ในแถบ DM และรายชื่อสมาชิก",
+                                            &mut self.settings.show_member_status,
+                                            accent,
+                                        );
+                                        toggle_row(
+                                            ui,
+                                            "แสดงป้ายบทบาท (เจ้าของ / ผู้ดูแล)",
+                                            "แสดงไอคอนมงกุฎและป้ายผู้ดูแลข้างชื่อสมาชิกในเซิร์ฟเวอร์",
+                                            &mut self.settings.show_role_badges,
+                                            accent,
+                                        );
+                                        toggle_row(
+                                            ui,
+                                            "กด Enter เพื่อส่งข้อความทันที",
+                                            "ถ้าปิดจะใช้ Cmd + Enter เพื่อส่งข้อความ และกด Enter เพื่อขึ้นบรรทัดใหม่",
+                                            &mut self.settings.enter_to_send,
+                                            accent,
+                                        );
+                                    }
+                                    SettingsTab::Keybinds => {
+                                        ui.label(RichText::new("คีย์ลัด").size(18.0).family(bold()).color(TEXT_BRIGHT));
+                                        ui.add_space(10.0);
+                                        toggle_row(
+                                            ui,
+                                            "เปิดใช้งานคีย์ลัดทั้งแอป",
+                                            "อนุญาตให้ใช้คีย์ลัดควบคุมไมค์ หูฟัง ค้นหาเร็ว และเปิดตั้งค่า",
+                                            &mut self.settings.enable_shortcuts,
+                                            accent,
+                                        );
+                                        glass_frame(BG_USERBAR, 12, Margin::same(14)).show(ui, |ui| {
+                                            for (title, keys) in [
+                                                ("เปิด/ปิดหน้าตั้งค่า", "Cmd + ,"),
+                                                ("ค้นหาหรือเริ่มแชทเร็ว (Quick Switcher)", "Cmd + K"),
+                                                ("ปิด/เปิดไมโครโฟน", "Cmd + Shift + M"),
+                                                ("ปิด/เปิดเสียงลำโพง", "Cmd + Shift + D"),
+                                                ("แก้ไขข้อความล่าสุดของตัวเอง (เมื่อช่องพิมพ์ว่าง)", "Arrow Up"),
+                                                ("ยกเลิกการตอบกลับ / ปิดหน้าต่าง", "Esc"),
+                                                (
+                                                    "ส่งข้อความ",
+                                                    if self.settings.enter_to_send { "Enter" } else { "Cmd + Enter" },
+                                                ),
+                                            ] {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(RichText::new(title).color(TEXT));
+                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                        keycap(ui, keys);
+                                                    });
+                                                });
+                                                ui.add_space(6.0);
+                                            }
+                                        });
                                     }
                                 }
-                            }
+                            });
                         });
                     });
                 });
+
+                if refresh_audio {
+                    self.refresh_audio_devices();
+                    self.toast("รีเฟรชรายการอุปกรณ์เสียงแล้ว", false);
+                }
+                if voice_flags_dirty {
+                    self.apply_voice_flags();
+                }
+                if restart_voice {
+                    self.restart_voice_if_active();
+                    self.toast("อัปเดตอุปกรณ์เสียงแล้ว", false);
+                }
+                if test_notify {
+                    notify("Kora", "ทดสอบการแจ้งเตือนสำเร็จ!");
+                    self.toast("ส่งการแจ้งเตือนทดสอบแล้ว", false);
+                }
+                if reset_settings {
+                    self.settings = AppSettings::default();
+                    self.apply_voice_flags();
+                    self.toast("รีเซ็ตการตั้งค่าเป็นค่าเริ่มต้นแล้ว", false);
+                }
+                if let Some(st) = new_status {
+                    self.my_status = st;
+                    self.send(ClientMsg::SetStatus { status: st });
+                    self.toast(format!("เปลี่ยนสถานะเป็น {}", st.label()), false);
+                }
             }
             Modal::Confirm { title, body, action } => {
                 let t = title.clone();
