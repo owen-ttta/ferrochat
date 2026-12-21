@@ -1,0 +1,32 @@
+[Unit]
+Description=FerroChat server (WebSocket API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=ferrochat
+ExecStart=/opt/ferrochat/ferrochat-server 7878 /var/lib/ferrochat
+Restart=on-failure
+RestartSec=3
+Environment=RUST_LOG=info
+
+# The binary binds 0.0.0.0; only accept connections from this host
+# (the Cloudflare tunnel connects via 127.0.0.1).
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target
