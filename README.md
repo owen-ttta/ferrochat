@@ -60,7 +60,7 @@ Data lives in `data_dir/ferrochat-v2.db` (SQLite) and `data_dir/files/` (attachm
 
 ### Other platforms
 
-The code is cross-platform Rust (egui, cpal, axum) and CI builds it on **Linux** and **macOS**. Running the client on Linux/Windows works but isn't polished yet: no installer, Thai font paths are macOS-specific, and notifications use `osascript`. These are great first contributions — see the [roadmap](#roadmap).
+The code is cross-platform Rust (egui, cpal, axum). CI builds it and runs the tests on **Linux** and **macOS**, but the desktop client has so far only been used on macOS. On Linux/Windows expect rough edges: no installer, Thai font paths are macOS-specific, and notifications use `osascript` ([#7](https://github.com/owen-ttta/ferrochat/issues/7)). Trying it and reporting back is a great first contribution.
 
 Linux build dependencies (Debian/Ubuntu):
 
@@ -109,7 +109,7 @@ Contributions of every size are welcome: bug reports, Thai/English copy fixes, d
 
 ## Roadmap
 
-Bigger items where help is especially welcome (each has an issue):
+Bigger items where help is especially welcome — each has a detailed [issue](https://github.com/owen-ttta/ferrochat/issues) with file pointers:
 
 - 🔒 **TLS (`wss://`)** for use over the internet
 - 🎙️ **Better voice**: Opus codec, echo cancellation / noise suppression, device picker
