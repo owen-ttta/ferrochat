@@ -1,0 +1,54 @@
+name: Deploy server
+
+# Runs after CI passes on main (or by hand), builds ferrochat-server in a
+# Debian bookworm container (same glibc as the server) and ships it over SSH.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    environment: production
+    container: rust:1-bookworm
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: System dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq pkg-config libasound2-dev libgtk-3-dev libxkbcommon-dev openssh-client
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: deploy-bookworm
+
+      - name: Build ferrochat-server
+        run: cargo build --release --locked --bin ferrochat-server
+
+      - name: Ship to server
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          gzip -c target/release/ferrochat-server \
+            | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes "$USER@$HOST"
