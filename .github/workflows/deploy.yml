@@ -47,8 +47,14 @@ jobs:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
         run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # Inside the container ssh resolves ~ to /root, not $HOME, so pass
+          # every path explicitly.
+          D="$RUNNER_TEMP/ssh"
+          mkdir -p "$D" && chmod 700 "$D"
+          printf '%s\n' "$SSH_KEY" > "$D/key" && chmod 600 "$D/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$D/known_hosts"
           gzip -c target/release/ferrochat-server \
-            | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes "$USER@$HOST"
+            | ssh -i "$D/key" -o UserKnownHostsFile="$D/known_hosts" \
+                -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o BatchMode=yes \
+                "$USER@$HOST"
+          rm -rf "$D"
