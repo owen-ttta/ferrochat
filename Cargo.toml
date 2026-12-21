@@ -42,7 +42,10 @@ lucide-icons = "1.94"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "hostname"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-window-vibrancy = "0.8"
+raw-window-handle = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSThread"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAppearance", "NSColor", "NSGraphics", "NSResponder", "NSView", "NSVisualEffectView", "NSWindow"] }
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot", "eframe"] }

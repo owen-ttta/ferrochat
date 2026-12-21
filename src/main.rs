@@ -106,6 +106,54 @@ fn setup_style(ctx: &egui::Context) {
     let _ = Color32::WHITE;
 }
 
+#[cfg(target_os = "macos")]
+fn apply_macos_frosted_glass(cc: &eframe::CreationContext<'_>) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions, NSColor, NSView,
+        NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
+        NSWindowOrderingMode,
+    };
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Ok(handle) = cc.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return;
+    };
+
+    unsafe {
+        let view: &NSView = appkit.ns_view.cast().as_ref();
+
+        if let Some(window) = view.window() {
+            window.setOpaque(false);
+            window.setBackgroundColor(Some(&NSColor::clearColor()));
+            if let Some(dark) = NSAppearance::appearanceNamed(NSAppearanceNameDarkAqua) {
+                window.setAppearance(Some(&dark));
+            }
+        }
+
+        // Insert NSVisualEffectView as a sibling strictly BELOW WinitView inside NSThemeFrame.
+        // Adding it as a subview of WinitView would composite the blur layer ABOVE WinitView's
+        // CAMetalLayer and blur all UI text and controls.
+        let Some(superview) = view.superview() else {
+            return;
+        };
+        let effect = NSVisualEffectView::initWithFrame(mtm.alloc(), view.frame());
+        effect.setMaterial(NSVisualEffectMaterial::HUDWindow);
+        effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+        effect.setState(NSVisualEffectState::Active);
+        effect.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        superview.addSubview_positioned_relativeTo(&effect, NSWindowOrderingMode::Below, Some(view));
+    }
+}
+
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -124,25 +172,7 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             #[cfg(target_os = "macos")]
-            {
-                use window_vibrancy::{
-                    apply_liquid_glass, apply_vibrancy, LiquidGlassOptions, NSGlassEffectViewStyle,
-                    NSVisualEffectMaterial, NSVisualEffectState,
-                };
-                // macOS 26+ native Liquid Glass (Regular frosted style like iOS/iPhone), falling back to HudWindow vibrancy.
-                let opts = LiquidGlassOptions::new(NSGlassEffectViewStyle::Regular)
-                    .tint_color((16, 20, 32, 105))
-                    .radius(20.0)
-                    .interactive(true);
-                if apply_liquid_glass(cc, opts).is_err() {
-                    let _ = apply_vibrancy(
-                        cc,
-                        NSVisualEffectMaterial::HudWindow,
-                        Some(NSVisualEffectState::Active),
-                        Some(20.0),
-                    );
-                }
-            }
+            apply_macos_frosted_glass(cc);
             setup_fonts(&cc.egui_ctx);
             setup_style(&cc.egui_ctx);
             egui_extras::install_image_loaders(&cc.egui_ctx);
