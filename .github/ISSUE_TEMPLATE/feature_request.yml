@@ -1,0 +1,20 @@
+name: 💡 Feature request / เสนอฟีเจอร์
+description: Suggest an idea
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve? / ปัญหาที่อยากแก้
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposed solution / ไอเดีย
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contribution
+      options:
+        - label: I'd like to implement this myself / อยากลงมือทำเอง

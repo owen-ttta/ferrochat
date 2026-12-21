@@ -29,8 +29,12 @@ fn icon_button(ui: &mut egui::Ui, icon: &str, tip: &str, color: Color32) -> egui
 }
 
 fn primary_button(ui: &mut egui::Ui, text: &str, color: Color32) -> bool {
-    ui.add(egui::Button::new(RichText::new(text).color(Color32::WHITE)).fill(color).min_size(vec2(ui.available_width(), 38.0)))
-        .clicked()
+    ui.add(
+        egui::Button::new(RichText::new(text).color(Color32::WHITE))
+            .fill(color)
+            .min_size(vec2(ui.available_width(), 38.0)),
+    )
+    .clicked()
 }
 
 fn field_label(ui: &mut egui::Ui, text: &str) {
@@ -123,7 +127,11 @@ impl App {
                 Frame::new().fill(BG_CHAT).corner_radius(8).inner_margin(Margin::same(32)).show(ui, |ui| {
                     ui.set_width(card_w - 64.0);
                     ui.vertical_centered(|ui| {
-                        let title = if self.register_mode { "สร้างบัญชี  Create an account" } else { "ยินดีต้อนรับ!  Welcome back!" };
+                        let title = if self.register_mode {
+                            "สร้างบัญชี  Create an account"
+                        } else {
+                            "ยินดีต้อนรับ!  Welcome back!"
+                        };
                         ui.label(RichText::new(title).size(23.0).family(bold()).color(TEXT_BRIGHT));
                         ui.label(RichText::new("FerroChat — built with Rust 🦀").color(MUTED));
                     });
@@ -204,7 +212,8 @@ impl App {
         let ctx = ui.ctx().clone();
 
         // drag & drop upload
-        let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        let dropped: Vec<std::path::PathBuf> =
+            ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if let Some(p) = dropped.first() {
             if self.current_channel.is_some() {
                 self.attach_path(p);
@@ -262,11 +271,20 @@ impl App {
         }
 
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) && self.current_channel.is_some() {
-            egui::Area::new(Id::unique("drop_overlay")).fixed_pos(pos2(0.0, 0.0)).order(egui::Order::Foreground).show(&ctx, |ui| {
-                let r = ctx.content_rect();
-                ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(160));
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, "📎 วางไฟล์เพื่ออัปโหลด / Drop to upload", FontId::proportional(26.0), Color32::WHITE);
-            });
+            egui::Area::new(Id::unique("drop_overlay")).fixed_pos(pos2(0.0, 0.0)).order(egui::Order::Foreground).show(
+                &ctx,
+                |ui| {
+                    let r = ctx.content_rect();
+                    ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(160));
+                    ui.painter().text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        "📎 วางไฟล์เพื่ออัปโหลด / Drop to upload",
+                        FontId::proportional(26.0),
+                        Color32::WHITE,
+                    );
+                },
+            );
         }
 
         self.popups(&ctx);
@@ -275,7 +293,14 @@ impl App {
 
     // ================================================================ guild bar
 
-    fn guild_icon(ui: &mut egui::Ui, label: &str, selected: bool, unread: bool, mentions: u32, fill: Color32) -> egui::Response {
+    fn guild_icon(
+        ui: &mut egui::Ui,
+        label: &str,
+        selected: bool,
+        unread: bool,
+        mentions: u32,
+        fill: Color32,
+    ) -> egui::Response {
         let (rect, resp) = ui.allocate_exact_size(vec2(72.0, 48.0), Sense::click());
         let icon = Rect::from_center_size(rect.center(), vec2(48.0, 48.0));
         let hovered = resp.hovered();
@@ -283,7 +308,15 @@ impl App {
         let p = ui.painter();
         p.rect_filled(icon, CornerRadius::same(rounding), if selected || hovered { fill } else { BG_SIDEBAR });
         p.text(icon.center(), Align2::CENTER_CENTER, label, FontId::proportional(16.0), TEXT_BRIGHT);
-        let pill_h = if selected { 40.0 } else if hovered { 20.0 } else if unread { 8.0 } else { 0.0 };
+        let pill_h = if selected {
+            40.0
+        } else if hovered {
+            20.0
+        } else if unread {
+            8.0
+        } else {
+            0.0
+        };
         if pill_h > 0.0 {
             let pill = Rect::from_center_size(pos2(rect.left() + 2.0, rect.center().y), vec2(8.0, pill_h));
             p.rect_filled(pill, 4.0, Color32::WHITE);
@@ -295,42 +328,57 @@ impl App {
     }
 
     fn guild_bar(&mut self, ui: &mut egui::Ui) {
-        ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
-            // Home / DMs
-            let dm_mentions: u32 = self.dms.iter().map(|d| self.mention_counts.get(&d.channel_id).copied().unwrap_or(0)).sum();
-            let r = Self::guild_icon(ui, "💬", self.view == View::Home, false, dm_mentions, ACCENT);
-            if r.on_hover_text("Direct Messages").clicked() {
-                self.open_home();
-            }
-            let (sep, _) = ui.allocate_exact_size(vec2(72.0, 2.0), Sense::hover());
-            ui.painter().rect_filled(Rect::from_center_size(sep.center(), vec2(32.0, 2.0)), 1.0, BG_INPUT);
-
-            let servers: Vec<(i64, String, bool, u32)> = self
-                .servers
-                .iter()
-                .map(|s| {
-                    let unread = s.channels.iter().any(|c| self.unread.contains(&c.id));
-                    let m = s.channels.iter().map(|c| self.mention_counts.get(&c.id).copied().unwrap_or(0)).sum();
-                    (s.id, s.name.clone(), unread, m)
-                })
-                .collect();
-            for (id, name, unread, mentions) in servers {
-                let r = Self::guild_icon(ui, &initials(&name), self.view == View::Server(id), unread, mentions, ACCENT);
-                if r.on_hover_text(&name).clicked() {
-                    self.open_server(id);
+        ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(
+            ui,
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                // Home / DMs
+                let dm_mentions: u32 =
+                    self.dms.iter().map(|d| self.mention_counts.get(&d.channel_id).copied().unwrap_or(0)).sum();
+                let r = Self::guild_icon(ui, "💬", self.view == View::Home, false, dm_mentions, ACCENT);
+                if r.on_hover_text("Direct Messages").clicked() {
+                    self.open_home();
                 }
-            }
-            // add server
-            let (rect, resp) = ui.allocate_exact_size(vec2(72.0, 48.0), Sense::click());
-            let icon = Rect::from_center_size(rect.center(), vec2(48.0, 48.0));
-            let hov = resp.hovered();
-            ui.painter().rect_filled(icon, CornerRadius::same(if hov { 16 } else { 24 }), if hov { GREEN } else { BG_SIDEBAR });
-            ui.painter().text(icon.center(), Align2::CENTER_CENTER, "+", FontId::proportional(26.0), if hov { Color32::WHITE } else { GREEN });
-            if resp.on_hover_text("Add a Server").clicked() {
-                self.modal = Some(Modal::AddServer);
-            }
-        });
+                let (sep, _) = ui.allocate_exact_size(vec2(72.0, 2.0), Sense::hover());
+                ui.painter().rect_filled(Rect::from_center_size(sep.center(), vec2(32.0, 2.0)), 1.0, BG_INPUT);
+
+                let servers: Vec<(i64, String, bool, u32)> = self
+                    .servers
+                    .iter()
+                    .map(|s| {
+                        let unread = s.channels.iter().any(|c| self.unread.contains(&c.id));
+                        let m = s.channels.iter().map(|c| self.mention_counts.get(&c.id).copied().unwrap_or(0)).sum();
+                        (s.id, s.name.clone(), unread, m)
+                    })
+                    .collect();
+                for (id, name, unread, mentions) in servers {
+                    let r =
+                        Self::guild_icon(ui, &initials(&name), self.view == View::Server(id), unread, mentions, ACCENT);
+                    if r.on_hover_text(&name).clicked() {
+                        self.open_server(id);
+                    }
+                }
+                // add server
+                let (rect, resp) = ui.allocate_exact_size(vec2(72.0, 48.0), Sense::click());
+                let icon = Rect::from_center_size(rect.center(), vec2(48.0, 48.0));
+                let hov = resp.hovered();
+                ui.painter().rect_filled(
+                    icon,
+                    CornerRadius::same(if hov { 16 } else { 24 }),
+                    if hov { GREEN } else { BG_SIDEBAR },
+                );
+                ui.painter().text(
+                    icon.center(),
+                    Align2::CENTER_CENTER,
+                    "+",
+                    FontId::proportional(26.0),
+                    if hov { Color32::WHITE } else { GREEN },
+                );
+                if resp.on_hover_text("Add a Server").clicked() {
+                    self.modal = Some(Modal::AddServer);
+                }
+            },
+        );
     }
 
     // ================================================================ sidebar
@@ -355,14 +403,29 @@ impl App {
     }
 
     fn sidebar_header(&mut self, ui: &mut egui::Ui, title: &str, clickable: bool) -> Option<egui::Response> {
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), if clickable { Sense::click() } else { Sense::hover() });
+        let (rect, resp) = ui.allocate_exact_size(
+            vec2(ui.available_width(), 48.0),
+            if clickable { Sense::click() } else { Sense::hover() },
+        );
         if clickable && resp.hovered() {
             ui.painter().rect_filled(rect, 0.0, BG_HOVER);
         }
-        ui.painter().text(pos2(rect.left() + 16.0, rect.center().y), Align2::LEFT_CENTER, title, FontId::proportional(15.5), TEXT_BRIGHT);
+        ui.painter().text(
+            pos2(rect.left() + 16.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(15.5),
+            TEXT_BRIGHT,
+        );
         if clickable {
             let arrow = if self.server_menu_open { "×" } else { "⌄" };
-            ui.painter().text(pos2(rect.right() - 18.0, rect.center().y), Align2::CENTER_CENTER, arrow, FontId::proportional(16.0), TEXT);
+            ui.painter().text(
+                pos2(rect.right() - 18.0, rect.center().y),
+                Align2::CENTER_CENTER,
+                arrow,
+                FontId::proportional(16.0),
+                TEXT,
+            );
         }
         ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, BG_SERVERS));
         clickable.then_some(resp)
@@ -370,7 +433,8 @@ impl App {
 
     fn row_bg(ui: &mut egui::Ui, height: f32, selected: bool) -> (Rect, egui::Response) {
         let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-        let inner = Rect::from_min_max(pos2(row.left() + 8.0, row.top() + 1.0), pos2(row.right() - 8.0, row.bottom() - 1.0));
+        let inner =
+            Rect::from_min_max(pos2(row.left() + 8.0, row.top() + 1.0), pos2(row.right() - 8.0, row.bottom() - 1.0));
         if selected {
             ui.painter().rect_filled(inner, 4.0, BG_SELECTED);
         } else if resp.hovered() {
@@ -383,7 +447,13 @@ impl App {
         Frame::new().inner_margin(Margin::symmetric(10, 0)).show(ui, |ui| {
             ui.set_height(48.0);
             ui.centered_and_justified(|ui| {
-                if ui.add(egui::Button::new(RichText::new("Find or start a conversation").color(MUTED).size(13.0)).fill(BG_SERVERS)).clicked() {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Find or start a conversation").color(MUTED).size(13.0))
+                            .fill(BG_SERVERS),
+                    )
+                    .clicked()
+                {
                     self.modal = Some(Modal::NewDm { filter: String::new() });
                 }
             });
@@ -393,8 +463,20 @@ impl App {
         ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
             ui.add_space(8.0);
             let (row, resp) = Self::row_bg(ui, 40.0, self.current_channel.is_none());
-            ui.painter().text(pos2(row.left() + 12.0, row.center().y), Align2::LEFT_CENTER, "👥", FontId::proportional(18.0), TEXT);
-            ui.painter().text(pos2(row.left() + 44.0, row.center().y), Align2::LEFT_CENTER, "People", FontId::proportional(15.0), TEXT_BRIGHT);
+            ui.painter().text(
+                pos2(row.left() + 12.0, row.center().y),
+                Align2::LEFT_CENTER,
+                "👥",
+                FontId::proportional(18.0),
+                TEXT,
+            );
+            ui.painter().text(
+                pos2(row.left() + 44.0, row.center().y),
+                Align2::LEFT_CENTER,
+                "People",
+                FontId::proportional(15.0),
+                TEXT_BRIGHT,
+            );
             if resp.clicked() {
                 self.current_channel = None;
                 self.last_dm = None;
@@ -423,14 +505,30 @@ impl App {
                     av,
                     &self.user_name(uid),
                     self.user_color(uid),
-                    AvatarOpts { status: Some(self.status_of(uid)), speaking: false, ring_bg: if selected { BG_SELECTED } else { BG_SIDEBAR } },
+                    AvatarOpts {
+                        status: Some(self.status_of(uid)),
+                        speaking: false,
+                        ring_bg: if selected { BG_SELECTED } else { BG_SIDEBAR },
+                    },
                 );
                 let name_col = if selected || unread { TEXT_BRIGHT } else { MUTED };
                 let cs = self.users.get(&uid).map(|u| u.custom_status.clone()).unwrap_or_default();
                 let y = if cs.is_empty() { row.center().y } else { row.center().y - 8.0 };
-                ui.painter().text(pos2(row.left() + 46.0, y), Align2::LEFT_CENTER, self.user_name(uid), FontId::proportional(15.0), name_col);
+                ui.painter().text(
+                    pos2(row.left() + 46.0, y),
+                    Align2::LEFT_CENTER,
+                    self.user_name(uid),
+                    FontId::proportional(15.0),
+                    name_col,
+                );
                 if !cs.is_empty() {
-                    ui.painter().text(pos2(row.left() + 46.0, row.center().y + 9.0), Align2::LEFT_CENTER, cs, FontId::proportional(11.5), MUTED);
+                    ui.painter().text(
+                        pos2(row.left() + 46.0, row.center().y + 9.0),
+                        Align2::LEFT_CENTER,
+                        cs,
+                        FontId::proportional(11.5),
+                        MUTED,
+                    );
                 }
                 if let Some(n) = self.mention_counts.get(&cid).copied().filter(|n| *n > 0) {
                     badge(ui.painter(), pos2(row.right() - 16.0, row.center().y), n);
@@ -451,44 +549,58 @@ impl App {
             }
         }
         if self.server_menu_open {
-            Frame::new().fill(BG_FLOAT).corner_radius(6).inner_margin(Margin::same(6)).outer_margin(Margin::same(8)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let item = |ui: &mut egui::Ui, text: &str, color: Color32| {
-                    ui.add_sized([ui.available_width(), 30.0], egui::Button::new(RichText::new(text).color(color)).frame(false)).clicked()
-                };
-                if item(ui, "👋  Invite People", LINK) {
-                    self.modal = Some(Modal::Invite { server_id: sid, code: None });
-                    self.send(ClientMsg::CreateInvite { server_id: sid });
-                    self.server_menu_open = false;
-                }
-                if role >= Role::Admin {
-                    if item(ui, "⚙  Server Settings", TEXT) {
-                        self.modal = Some(Modal::ServerSettings { server_id: sid, name: server.name.clone() });
+            Frame::new()
+                .fill(BG_FLOAT)
+                .corner_radius(6)
+                .inner_margin(Margin::same(6))
+                .outer_margin(Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let item = |ui: &mut egui::Ui, text: &str, color: Color32| {
+                        ui.add_sized(
+                            [ui.available_width(), 30.0],
+                            egui::Button::new(RichText::new(text).color(color)).frame(false),
+                        )
+                        .clicked()
+                    };
+                    if item(ui, "👋  Invite People", LINK) {
+                        self.modal = Some(Modal::Invite { server_id: sid, code: None });
+                        self.send(ClientMsg::CreateInvite { server_id: sid });
                         self.server_menu_open = false;
                     }
-                    if item(ui, "＃  Create Channel", TEXT) {
-                        self.modal = Some(Modal::CreateChannel { server_id: sid, name: String::new(), topic: String::new(), kind: ChannelKind::Text });
-                        self.server_menu_open = false;
+                    if role >= Role::Admin {
+                        if item(ui, "⚙  Server Settings", TEXT) {
+                            self.modal = Some(Modal::ServerSettings { server_id: sid, name: server.name.clone() });
+                            self.server_menu_open = false;
+                        }
+                        if item(ui, "＃  Create Channel", TEXT) {
+                            self.modal = Some(Modal::CreateChannel {
+                                server_id: sid,
+                                name: String::new(),
+                                topic: String::new(),
+                                kind: ChannelKind::Text,
+                            });
+                            self.server_menu_open = false;
+                        }
                     }
-                }
-                if role == Role::Owner {
-                    if item(ui, "🗑  Delete Server", RED) {
+                    if role == Role::Owner {
+                        if item(ui, "🗑  Delete Server", RED) {
+                            self.modal = Some(Modal::Confirm {
+                                title: format!("Delete '{}'", server.name),
+                                body: "ลบเซิร์ฟเวอร์นี้ถาวร ข้อความทั้งหมดจะหายไป\nThis cannot be undone.".into(),
+                                action: ClientMsg::DeleteServer { server_id: sid },
+                            });
+                            self.server_menu_open = false;
+                        }
+                    } else if item(ui, "🚪  Leave Server", RED) {
                         self.modal = Some(Modal::Confirm {
-                            title: format!("Delete '{}'", server.name),
-                            body: "ลบเซิร์ฟเวอร์นี้ถาวร ข้อความทั้งหมดจะหายไป\nThis cannot be undone.".into(),
-                            action: ClientMsg::DeleteServer { server_id: sid },
+                            title: format!("Leave '{}'", server.name),
+                            body: "คุณจะออกจากเซิร์ฟเวอร์นี้ (กลับเข้ามาได้ด้วย invite)".into(),
+                            action: ClientMsg::LeaveServer { server_id: sid },
                         });
                         self.server_menu_open = false;
                     }
-                } else if item(ui, "🚪  Leave Server", RED) {
-                    self.modal = Some(Modal::Confirm {
-                        title: format!("Leave '{}'", server.name),
-                        body: "คุณจะออกจากเซิร์ฟเวอร์นี้ (กลับเข้ามาได้ด้วย invite)".into(),
-                        action: ClientMsg::LeaveServer { server_id: sid },
-                    });
-                    self.server_menu_open = false;
-                }
-            });
+                });
         }
 
         ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
@@ -501,23 +613,45 @@ impl App {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add_space(12.0);
                             if icon_button(ui, "+", "Create Channel", MUTED).clicked() {
-                                self.modal = Some(Modal::CreateChannel { server_id: sid, name: String::new(), topic: String::new(), kind });
+                                self.modal = Some(Modal::CreateChannel {
+                                    server_id: sid,
+                                    name: String::new(),
+                                    topic: String::new(),
+                                    kind,
+                                });
                             }
                         });
                     }
                 });
                 ui.add_space(4.0);
                 for ch in server.channels.iter().filter(|c| c.kind == kind) {
-                    let selected = self.current_channel == Some(ch.id) || (kind == ChannelKind::Voice && self.voice_channel == Some(ch.id));
+                    let selected = self.current_channel == Some(ch.id)
+                        || (kind == ChannelKind::Voice && self.voice_channel == Some(ch.id));
                     let unread = self.unread.contains(&ch.id);
                     let (row, resp) = Self::row_bg(ui, 34.0, selected);
                     let p = ui.painter();
                     let icon = if kind == ChannelKind::Text { "#" } else { "🔊" };
-                    p.text(pos2(row.left() + 12.0, row.center().y), Align2::LEFT_CENTER, icon, FontId::proportional(if kind == ChannelKind::Text { 20.0 } else { 15.0 }), MUTED);
+                    p.text(
+                        pos2(row.left() + 12.0, row.center().y),
+                        Align2::LEFT_CENTER,
+                        icon,
+                        FontId::proportional(if kind == ChannelKind::Text { 20.0 } else { 15.0 }),
+                        MUTED,
+                    );
                     let col = if selected || unread { TEXT_BRIGHT } else { MUTED };
-                    p.text(pos2(row.left() + 34.0, row.center().y), Align2::LEFT_CENTER, &ch.name, FontId::proportional(15.0), col);
+                    p.text(
+                        pos2(row.left() + 34.0, row.center().y),
+                        Align2::LEFT_CENTER,
+                        &ch.name,
+                        FontId::proportional(15.0),
+                        col,
+                    );
                     if unread && !selected {
-                        p.rect_filled(Rect::from_center_size(pos2(row.left() - 8.0, row.center().y), vec2(8.0, 8.0)), 4.0, Color32::WHITE);
+                        p.rect_filled(
+                            Rect::from_center_size(pos2(row.left() - 8.0, row.center().y), vec2(8.0, 8.0)),
+                            4.0,
+                            Color32::WHITE,
+                        );
                     }
                     if let Some(n) = self.mention_counts.get(&ch.id).copied().filter(|n| *n > 0) {
                         badge(p, pos2(row.right() - 16.0, row.center().y), n);
@@ -529,7 +663,11 @@ impl App {
                         let ch2 = ch.clone();
                         resp.context_menu(|ui| {
                             if ui.button("✏  Edit Channel").clicked() {
-                                self.modal = Some(Modal::EditChannel { channel_id: ch2.id, name: ch2.name.clone(), topic: ch2.topic.clone() });
+                                self.modal = Some(Modal::EditChannel {
+                                    channel_id: ch2.id,
+                                    name: ch2.name.clone(),
+                                    topic: ch2.topic.clone(),
+                                });
                                 ui.close();
                             }
                             if ui.button(RichText::new("🗑  Delete Channel").color(RED)).clicked() {
@@ -549,15 +687,39 @@ impl App {
                             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
                             let av = Rect::from_center_size(pos2(r.left() + 48.0, r.center().y), vec2(22.0, 22.0));
                             let speaking = self.is_speaking(vm.user_id) && !vm.muted;
-                            paint_avatar(ui.painter(), av, &self.user_name(vm.user_id), self.user_color(vm.user_id), AvatarOpts { status: None, speaking, ring_bg: BG_SIDEBAR });
-                            ui.painter().text(pos2(r.left() + 66.0, r.center().y), Align2::LEFT_CENTER, self.user_name(vm.user_id), FontId::proportional(14.0), if speaking { TEXT_BRIGHT } else { MUTED });
+                            paint_avatar(
+                                ui.painter(),
+                                av,
+                                &self.user_name(vm.user_id),
+                                self.user_color(vm.user_id),
+                                AvatarOpts { status: None, speaking, ring_bg: BG_SIDEBAR },
+                            );
+                            ui.painter().text(
+                                pos2(r.left() + 66.0, r.center().y),
+                                Align2::LEFT_CENTER,
+                                self.user_name(vm.user_id),
+                                FontId::proportional(14.0),
+                                if speaking { TEXT_BRIGHT } else { MUTED },
+                            );
                             let mut x = r.right() - 18.0;
                             if vm.deafened {
-                                ui.painter().text(pos2(x, r.center().y), Align2::CENTER_CENTER, "🎧", FontId::proportional(12.0), RED);
+                                ui.painter().text(
+                                    pos2(x, r.center().y),
+                                    Align2::CENTER_CENTER,
+                                    "🎧",
+                                    FontId::proportional(12.0),
+                                    RED,
+                                );
                                 x -= 18.0;
                             }
                             if vm.muted {
-                                ui.painter().text(pos2(x, r.center().y), Align2::CENTER_CENTER, "🔇", FontId::proportional(12.0), RED);
+                                ui.painter().text(
+                                    pos2(x, r.center().y),
+                                    Align2::CENTER_CENTER,
+                                    "🔇",
+                                    FontId::proportional(12.0),
+                                    RED,
+                                );
                             }
                             if resp.clicked() {
                                 self.profile_popup = Some((vm.user_id, r.left_center() + vec2(200.0, 0.0)));
@@ -573,7 +735,9 @@ impl App {
     fn voice_panel(&mut self, ui: &mut egui::Ui) {
         let Some(vc) = self.voice_channel else { return };
         let (cname, sname) = match self.channel(vc) {
-            Some(c) => (c.name.clone(), c.server_id.and_then(|s| self.server(s)).map(|s| s.name.clone()).unwrap_or_default()),
+            Some(c) => {
+                (c.name.clone(), c.server_id.and_then(|s| self.server(s)).map(|s| s.name.clone()).unwrap_or_default())
+            }
             None => ("?".into(), String::new()),
         };
         ui.horizontal(|ui| {
@@ -585,7 +749,11 @@ impl App {
                 let (r, _) = ui.allocate_exact_size(vec2(120.0, 3.0), Sense::hover());
                 ui.painter().rect_filled(r, 1.5, BG_INPUT);
                 let w = (level * 8.0).clamp(0.0, 1.0) * r.width();
-                ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(w, 3.0)), 1.5, if self.muted { MUTED } else { GREEN });
+                ui.painter().rect_filled(
+                    Rect::from_min_size(r.min, vec2(w, 3.0)),
+                    1.5,
+                    if self.muted { MUTED } else { GREEN },
+                );
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icon_button(ui, "📞", "Disconnect", RED).clicked() {
@@ -604,7 +772,11 @@ impl App {
                 &self.user_name(me.id),
                 me.color,
                 34.0,
-                AvatarOpts { status: Some(self.status_of(me.id)), speaking: self.is_speaking(me.id), ring_bg: BG_USERBAR },
+                AvatarOpts {
+                    status: Some(self.status_of(me.id)),
+                    speaking: self.is_speaking(me.id),
+                    ring_bg: BG_USERBAR,
+                },
             );
             if r.on_hover_text("Set status").clicked() {
                 self.status_menu_open = true;
@@ -634,12 +806,26 @@ impl App {
                         new_pw: String::new(),
                     });
                 }
-                if icon_button(ui, "🎧", if self.deafened { "Undeafen" } else { "Deafen" }, if self.deafened { RED } else { TEXT }).clicked() {
+                if icon_button(
+                    ui,
+                    "🎧",
+                    if self.deafened { "Undeafen" } else { "Deafen" },
+                    if self.deafened { RED } else { TEXT },
+                )
+                .clicked()
+                {
                     self.deafened = !self.deafened;
                     self.apply_voice_flags();
                 }
                 let mic = if self.muted || self.deafened { "🔇" } else { "🎤" };
-                if icon_button(ui, mic, if self.muted { "Unmute" } else { "Mute" }, if self.muted || self.deafened { RED } else { TEXT }).clicked() {
+                if icon_button(
+                    ui,
+                    mic,
+                    if self.muted { "Unmute" } else { "Mute" },
+                    if self.muted || self.deafened { RED } else { TEXT },
+                )
+                .clicked()
+                {
                     self.muted = !self.muted;
                     if !self.muted {
                         self.deafened = false;
@@ -658,7 +844,13 @@ impl App {
         ui.horizontal_centered(|ui| {
             match dm_partner {
                 Some(uid) => {
-                    avatar(ui, &self.user_name(uid), self.user_color(uid), 24.0, AvatarOpts { status: Some(self.status_of(uid)), speaking: false, ring_bg: BG_CHAT });
+                    avatar(
+                        ui,
+                        &self.user_name(uid),
+                        self.user_color(uid),
+                        24.0,
+                        AvatarOpts { status: Some(self.status_of(uid)), speaking: false, ring_bg: BG_CHAT },
+                    );
                     ui.label(RichText::new(self.user_name(uid)).family(bold()).size(16.0).color(TEXT_BRIGHT));
                     let cs = self.users.get(&uid).map(|u| u.custom_status.clone()).unwrap_or_default();
                     if !cs.is_empty() {
@@ -692,10 +884,19 @@ impl App {
                         query: self.search_query.clone(),
                     });
                 }
-                if icon_button(ui, "👥", if dm_partner.is_some() { "Toggle profile" } else { "Toggle member list" }, if self.show_members { TEXT_BRIGHT } else { MUTED }).clicked() {
+                if icon_button(
+                    ui,
+                    "👥",
+                    if dm_partner.is_some() { "Toggle profile" } else { "Toggle member list" },
+                    if self.show_members { TEXT_BRIGHT } else { MUTED },
+                )
+                .clicked()
+                {
                     self.show_members = !self.show_members;
                 }
-                if icon_button(ui, "📌", "Pinned messages", if self.pins.is_some() { TEXT_BRIGHT } else { MUTED }).clicked() {
+                if icon_button(ui, "📌", "Pinned messages", if self.pins.is_some() { TEXT_BRIGHT } else { MUTED })
+                    .clicked()
+                {
                     if self.pins.is_some() {
                         self.pins = None;
                     } else {
@@ -776,12 +977,27 @@ impl App {
                 Frame::new().inner_margin(Margin::symmetric(16, 8)).show(ui, |ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(68.0, 68.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 34.0, BG_INPUT);
-                    ui.painter().text(r.center(), Align2::CENTER_CENTER, if is_dm { "@" } else { "#" }, FontId::proportional(40.0), TEXT_BRIGHT);
+                    ui.painter().text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        if is_dm { "@" } else { "#" },
+                        FontId::proportional(40.0),
+                        TEXT_BRIGHT,
+                    );
                     if is_dm {
-                        ui.label(RichText::new(title.trim_start_matches('@')).size(28.0).family(bold()).color(TEXT_BRIGHT));
-                        ui.label(RichText::new(format!("This is the beginning of your direct message history with {title}.")).color(MUTED));
+                        ui.label(
+                            RichText::new(title.trim_start_matches('@')).size(28.0).family(bold()).color(TEXT_BRIGHT),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "This is the beginning of your direct message history with {title}."
+                            ))
+                            .color(MUTED),
+                        );
                     } else {
-                        ui.label(RichText::new(format!("Welcome to {title}!")).size(28.0).family(bold()).color(TEXT_BRIGHT));
+                        ui.label(
+                            RichText::new(format!("Welcome to {title}!")).size(28.0).family(bold()).color(TEXT_BRIGHT),
+                        );
                         ui.label(RichText::new(format!("This is the start of the {title} channel.")).color(MUTED));
                     }
                 });
@@ -792,12 +1008,17 @@ impl App {
             let mut prev_day = None;
             for m in &msgs {
                 // date divider
-                let day = chrono::DateTime::from_timestamp(m.timestamp, 0).map(|d| d.with_timezone(&chrono::Local).date_naive());
+                let day = chrono::DateTime::from_timestamp(m.timestamp, 0)
+                    .map(|d| d.with_timezone(&chrono::Local).date_naive());
                 if day != prev_day {
                     if let Some(d) = day {
                         ui.add_space(10.0);
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
-                        ui.painter().hline((r.left() + 16.0)..=(r.right() - 16.0), r.center().y, Stroke::new(1.0_f32, BG_INPUT));
+                        ui.painter().hline(
+                            (r.left() + 16.0)..=(r.right() - 16.0),
+                            r.center().y,
+                            Stroke::new(1.0_f32, BG_INPUT),
+                        );
                         let label = d.format("%d %B %Y").to_string();
                         let g = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(11.5), MUTED);
                         let bg = Rect::from_center_size(r.center(), g.size() + vec2(12.0, 2.0));
@@ -807,7 +1028,8 @@ impl App {
                     prev_day = day;
                     prev = None;
                 }
-                let grouped = m.reply_to.is_none() && prev.is_some_and(|p| p.author_id == m.author_id && m.timestamp - p.timestamp < 420);
+                let grouped = m.reply_to.is_none()
+                    && prev.is_some_and(|p| p.author_id == m.author_id && m.timestamp - p.timestamp < 420);
                 if !grouped {
                     ui.add_space(12.0);
                 }
@@ -815,7 +1037,8 @@ impl App {
                 let top = ui.cursor().top();
                 let is_mine = m.author_id == me;
                 let editing_this = self.editing.as_ref().is_some_and(|(id, _)| *id == m.id);
-                let mentioned = markdown::mentions(&m.content, &my_username) || m.reply_to.as_ref().is_some_and(|r| r.author_id == me && m.author_id != me);
+                let mentioned = markdown::mentions(&m.content, &my_username)
+                    || m.reply_to.as_ref().is_some_and(|r| r.author_id == me && m.author_id != me);
 
                 // reply preview line
                 if let Some(rp) = &m.reply_to {
@@ -823,9 +1046,20 @@ impl App {
                         ui.add_space(36.0);
                         ui.label(RichText::new("╭─").color(MUTED));
                         avatar(ui, &self.user_name(rp.author_id), self.user_color(rp.author_id), 16.0, ring(BG_CHAT));
-                        ui.label(RichText::new(format!("@{}", self.user_name(rp.author_id))).color(rgb(self.user_color(rp.author_id))).size(13.0));
+                        ui.label(
+                            RichText::new(format!("@{}", self.user_name(rp.author_id)))
+                                .color(rgb(self.user_color(rp.author_id)))
+                                .size(13.0),
+                        );
                         let snippet: String = rp.content.chars().take(80).collect();
-                        ui.add(egui::Label::new(RichText::new(if snippet.is_empty() { "📎 attachment".into() } else { snippet }).color(MUTED).size(13.0)).truncate());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(if snippet.is_empty() { "📎 attachment".into() } else { snippet })
+                                    .color(MUTED)
+                                    .size(13.0),
+                            )
+                            .truncate(),
+                        );
                     });
                 }
 
@@ -833,11 +1067,21 @@ impl App {
                     ui.add_space(16.0);
                     if grouped {
                         let (r, _) = ui.allocate_exact_size(vec2(40.0, 20.0), Sense::hover());
-                        if ui.rect_contains_pointer(Rect::from_min_max(pos2(ui.max_rect().left(), r.top()), pos2(ui.max_rect().right(), r.bottom() + 4.0))) {
-                            ui.painter().text(r.center(), Align2::CENTER_CENTER, short_time(m.timestamp), FontId::proportional(10.5), MUTED);
+                        if ui.rect_contains_pointer(Rect::from_min_max(
+                            pos2(ui.max_rect().left(), r.top()),
+                            pos2(ui.max_rect().right(), r.bottom() + 4.0),
+                        )) {
+                            ui.painter().text(
+                                r.center(),
+                                Align2::CENTER_CENTER,
+                                short_time(m.timestamp),
+                                FontId::proportional(10.5),
+                                MUTED,
+                            );
                         }
                     } else {
-                        let r = avatar(ui, &self.user_name(m.author_id), self.user_color(m.author_id), 40.0, ring(BG_CHAT));
+                        let r =
+                            avatar(ui, &self.user_name(m.author_id), self.user_color(m.author_id), 40.0, ring(BG_CHAT));
                         if r.clicked() {
                             profile = Some((m.author_id, r.rect.right_top() + vec2(8.0, 0.0)));
                         }
@@ -848,17 +1092,32 @@ impl App {
                         if !grouped {
                             ui.horizontal(|ui| {
                                 let name = self.user_name(m.author_id);
-                                let r = ui.add(egui::Label::new(RichText::new(&name).family(bold()).size(15.5).color(rgb(self.user_color(m.author_id)))).sense(Sense::click()));
+                                let r = ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&name)
+                                            .family(bold())
+                                            .size(15.5)
+                                            .color(rgb(self.user_color(m.author_id))),
+                                    )
+                                    .sense(Sense::click()),
+                                );
                                 if r.clicked() {
                                     profile = Some((m.author_id, r.rect.right_top() + vec2(8.0, 0.0)));
                                 }
                                 if let Some(sid) = server_id {
                                     match self.role_in(sid, m.author_id) {
                                         Some(Role::Owner) => {
-                                            ui.label(RichText::new("👑").size(12.0).color(YELLOW)).on_hover_text("Server Owner");
+                                            ui.label(RichText::new("👑").size(12.0).color(YELLOW))
+                                                .on_hover_text("Server Owner");
                                         }
                                         Some(Role::Admin) => {
-                                            ui.label(RichText::new("ADMIN").size(9.5).family(bold()).color(Color32::WHITE).background_color(ACCENT));
+                                            ui.label(
+                                                RichText::new("ADMIN")
+                                                    .size(9.5)
+                                                    .family(bold())
+                                                    .color(Color32::WHITE)
+                                                    .background_color(ACCENT),
+                                            );
                                         }
                                         _ => {}
                                     }
@@ -877,7 +1136,8 @@ impl App {
                             if ui.input(|i| i.key_pressed(Key::Escape)) {
                                 cancel_edit = true;
                             } else if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
-                                action = Some(ClientMsg::EditMessage { message_id: m.id, content: buf.trim().to_string() });
+                                action =
+                                    Some(ClientMsg::EditMessage { message_id: m.id, content: buf.trim().to_string() });
                                 cancel_edit = true;
                             }
                         } else if !m.content.is_empty() {
@@ -897,15 +1157,23 @@ impl App {
                                 for r in &m.reactions {
                                     let mine = r.user_ids.contains(&me);
                                     let names: Vec<String> = r.user_ids.iter().map(|u| self.user_name(*u)).collect();
-                                    let btn = egui::Button::new(RichText::new(format!("{} {}", r.emoji, r.user_ids.len())).size(14.0).color(if mine { TEXT_BRIGHT } else { TEXT }))
-                                        .fill(if mine { ACCENT.gamma_multiply(0.35) } else { BG_INPUT })
-                                        .stroke(Stroke::new(1.0_f32, if mine { ACCENT } else { BG_INPUT }))
-                                        .corner_radius(8);
+                                    let btn = egui::Button::new(
+                                        RichText::new(format!("{} {}", r.emoji, r.user_ids.len()))
+                                            .size(14.0)
+                                            .color(if mine { TEXT_BRIGHT } else { TEXT }),
+                                    )
+                                    .fill(if mine { ACCENT.gamma_multiply(0.35) } else { BG_INPUT })
+                                    .stroke(Stroke::new(1.0_f32, if mine { ACCENT } else { BG_INPUT }))
+                                    .corner_radius(8);
                                     if ui.add(btn).on_hover_text(names.join(", ")).clicked() {
                                         action = Some(ClientMsg::React { message_id: m.id, emoji: r.emoji.clone() });
                                     }
                                 }
-                                let r = ui.add(egui::Button::new(RichText::new("☺+").size(13.0).color(MUTED)).fill(BG_INPUT).corner_radius(8));
+                                let r = ui.add(
+                                    egui::Button::new(RichText::new("☺+").size(13.0).color(MUTED))
+                                        .fill(BG_INPUT)
+                                        .corner_radius(8),
+                                );
                                 if r.clicked() {
                                     react_picker = Some((m.id, r.rect.left_top()));
                                 }
@@ -915,13 +1183,23 @@ impl App {
                 });
                 ui.add_space(2.0);
 
-                let full = Rect::from_min_max(pos2(ui.max_rect().left(), top - 2.0), pos2(ui.max_rect().right(), ui.cursor().top()));
+                let full = Rect::from_min_max(
+                    pos2(ui.max_rect().left(), top - 2.0),
+                    pos2(ui.max_rect().right(), ui.cursor().top()),
+                );
                 let hovered = ui.rect_contains_pointer(full) && !editing_this;
                 if mentioned {
-                    ui.painter().set(bg_idx, Shape::Vec(vec![
-                        Shape::rect_filled(full, 0.0, MENTION_BG),
-                        Shape::rect_filled(Rect::from_min_size(full.min, vec2(2.0, full.height())), 0.0, MENTION_BAR),
-                    ]));
+                    ui.painter().set(
+                        bg_idx,
+                        Shape::Vec(vec![
+                            Shape::rect_filled(full, 0.0, MENTION_BG),
+                            Shape::rect_filled(
+                                Rect::from_min_size(full.min, vec2(2.0, full.height())),
+                                0.0,
+                                MENTION_BAR,
+                            ),
+                        ]),
+                    );
                 } else if hovered {
                     ui.painter().set(bg_idx, Shape::rect_filled(full, 0.0, BG_HOVER));
                 }
@@ -942,7 +1220,10 @@ impl App {
                     ui.painter().rect_filled(bar, 6.0, BG_CHAT);
                     ui.painter().rect_stroke(bar, 6.0, Stroke::new(1.0_f32, BG_SERVERS), egui::StrokeKind::Inside);
                     for (i, (icon, tip)) in buttons.iter().enumerate() {
-                        let br = Rect::from_min_size(pos2(bar.left() + 4.0 + 34.0 * i as f32, bar.top() + 2.0), vec2(32.0, 26.0));
+                        let br = Rect::from_min_size(
+                            pos2(bar.left() + 4.0 + 34.0 * i as f32, bar.top() + 2.0),
+                            vec2(32.0, 26.0),
+                        );
                         let resp = ui.interact(br, Id::unique(("msgbtn", m.id, i)), Sense::click());
                         if resp.hovered() {
                             ui.painter().rect_filled(br, 4.0, BG_SELECTED);
@@ -955,7 +1236,9 @@ impl App {
                                 "Add Reaction" => react_picker = Some((m.id, br.left_bottom())),
                                 "Reply" => reply = Some(m.clone()),
                                 "Edit" => start_edit = Some((m.id, m.content.clone())),
-                                "Pin" | "Unpin" => action = Some(ClientMsg::SetPinned { message_id: m.id, pinned: !m.pinned }),
+                                "Pin" | "Unpin" => {
+                                    action = Some(ClientMsg::SetPinned { message_id: m.id, pinned: !m.pinned })
+                                }
                                 "Delete" => action = Some(ClientMsg::DeleteMessage { message_id: m.id }),
                                 _ => {}
                             }
@@ -999,30 +1282,32 @@ impl App {
     fn attachment_ui(&self, ui: &mut egui::Ui, a: &Attachment) {
         let url = a.url(&self.http_base);
         if a.is_image() {
-            let img = egui::Image::new(url.clone())
-                .max_size(vec2(420.0, 320.0))
-                .corner_radius(6)
-                .sense(Sense::click());
+            let img = egui::Image::new(url.clone()).max_size(vec2(420.0, 320.0)).corner_radius(6).sense(Sense::click());
             let r = ui.add(img).on_hover_text(format!("{} — click to open", a.filename));
             if r.clicked() {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             }
         } else {
-            Frame::new().fill(BG_SIDEBAR).corner_radius(6).inner_margin(Margin::same(10)).stroke(Stroke::new(1.0_f32, BG_SERVERS)).show(ui, |ui| {
-                ui.set_max_width(400.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("📄").size(28.0));
-                    ui.vertical(|ui| {
-                        ui.hyperlink_to(RichText::new(&a.filename).color(LINK).size(15.0), &url);
-                        ui.label(RichText::new(human_size(a.size)).color(MUTED).size(12.0));
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon_button(ui, "⬇", "Download", TEXT).clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(url.clone()));
-                        }
+            Frame::new()
+                .fill(BG_SIDEBAR)
+                .corner_radius(6)
+                .inner_margin(Margin::same(10))
+                .stroke(Stroke::new(1.0_f32, BG_SERVERS))
+                .show(ui, |ui| {
+                    ui.set_max_width(400.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("📄").size(28.0));
+                        ui.vertical(|ui| {
+                            ui.hyperlink_to(RichText::new(&a.filename).color(LINK).size(15.0), &url);
+                            ui.label(RichText::new(human_size(a.size)).color(MUTED).size(12.0));
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if icon_button(ui, "⬇", "Download", TEXT).clicked() {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(url.clone()));
+                            }
+                        });
                     });
                 });
-            });
         }
     }
 
@@ -1030,7 +1315,8 @@ impl App {
         let title = self.channel_title(ch);
         let input_id = Id::unique("chat_input");
         let has_focus = ui.memory(|m| m.has_focus(input_id));
-        let send_now = has_focus && self.editing.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        let send_now =
+            has_focus && self.editing.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
 
         // ↑ on empty input edits your last message
         if has_focus && self.input.is_empty() && ui.input(|i| i.key_pressed(Key::ArrowUp)) {
@@ -1044,12 +1330,8 @@ impl App {
         }
 
         // @mention autocomplete
-        let mention_prefix = self
-            .input
-            .rsplit(char::is_whitespace)
-            .next()
-            .filter(|w| w.starts_with('@'))
-            .map(|w| w[1..].to_lowercase());
+        let mention_prefix =
+            self.input.rsplit(char::is_whitespace).next().filter(|w| w.starts_with('@')).map(|w| w[1..].to_lowercase());
         if let (Some(prefix), true) = (mention_prefix, has_focus) {
             let candidates: Vec<UserInfo> = self.mention_candidates(ch, &prefix);
             if !candidates.is_empty() {
@@ -1077,18 +1359,24 @@ impl App {
 
         // reply / attachment banners
         if let Some(r) = self.reply_to.clone() {
-            Frame::new().fill(BG_SIDEBAR).corner_radius(CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }).inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Replying to").color(MUTED).size(13.0));
-                    ui.label(RichText::new(self.user_name(r.author_id)).family(bold()).color(TEXT_BRIGHT).size(13.0));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon_button(ui, "×", "Cancel reply", MUTED).clicked() {
-                            self.reply_to = None;
-                        }
+            Frame::new()
+                .fill(BG_SIDEBAR)
+                .corner_radius(CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 })
+                .inner_margin(Margin::symmetric(12, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Replying to").color(MUTED).size(13.0));
+                        ui.label(
+                            RichText::new(self.user_name(r.author_id)).family(bold()).color(TEXT_BRIGHT).size(13.0),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if icon_button(ui, "×", "Cancel reply", MUTED).clicked() {
+                                self.reply_to = None;
+                            }
+                        });
                     });
                 });
-            });
         }
         if let Some((name, bytes)) = &self.pending_file {
             let (name, size) = (name.clone(), bytes.len());
@@ -1110,14 +1398,23 @@ impl App {
 
         Frame::new().fill(BG_INPUT).corner_radius(8).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new("⊕").size(22.0).color(TEXT)).frame(false)).on_hover_text("Upload a file").clicked() {
+                if ui
+                    .add(egui::Button::new(RichText::new("⊕").size(22.0).color(TEXT)).frame(false))
+                    .on_hover_text("Upload a file")
+                    .clicked()
+                {
                     if let Some(path) = rfd::FileDialog::new().set_title("Upload a file").pick_file() {
                         self.attach_path(&path);
                     }
                 }
-                let emoji_r = ui.add(egui::Button::new(RichText::new("😀").size(20.0)).frame(false)).on_hover_text("Emoji");
+                let emoji_r =
+                    ui.add(egui::Button::new(RichText::new("😀").size(20.0)).frame(false)).on_hover_text("Emoji");
                 let before = self.input.clone();
-                let hint = if self.pending_file.is_some() { "Add a comment (optional)".to_string() } else { format!("Message {title}") };
+                let hint = if self.pending_file.is_some() {
+                    "Add a comment (optional)".to_string()
+                } else {
+                    format!("Message {title}")
+                };
                 let r = ui.add(
                     TextEdit::multiline(&mut self.input)
                         .id(input_id)
@@ -1128,10 +1425,13 @@ impl App {
                         .hint_text(hint),
                 );
                 if emoji_r.clicked() {
-                    self.emoji_picker = if self.emoji_picker == Some(EmojiTarget::Input) { None } else { Some(EmojiTarget::Input) };
+                    self.emoji_picker =
+                        if self.emoji_picker == Some(EmojiTarget::Input) { None } else { Some(EmojiTarget::Input) };
                     self.emoji_pos = emoji_r.rect.left_top();
                 }
-                if std::mem::take(&mut self.focus_input) || (self.editing.is_none() && self.modal.is_none() && !ui.memory(|m| m.focused().is_some())) {
+                if std::mem::take(&mut self.focus_input)
+                    || (self.editing.is_none() && self.modal.is_none() && !ui.memory(|m| m.focused().is_some()))
+                {
                     r.request_focus();
                 }
                 if self.input != before && !self.input.trim().is_empty() {
@@ -1172,7 +1472,9 @@ impl App {
         let mut v: Vec<UserInfo> = ids
             .into_iter()
             .filter_map(|id| self.users.get(&id).cloned())
-            .filter(|u| u.username.to_lowercase().starts_with(prefix) || u.display_name.to_lowercase().starts_with(prefix))
+            .filter(|u| {
+                u.username.to_lowercase().starts_with(prefix) || u.display_name.to_lowercase().starts_with(prefix)
+            })
             .collect();
         v.sort_by_key(|u| u.username.to_lowercase());
         v.truncate(6);
@@ -1195,15 +1497,33 @@ impl App {
         if offline {
             p.multiply_opacity(0.35);
         }
-        paint_avatar(&p, av, &name, color, AvatarOpts { status: Some(status), speaking: self.is_speaking(uid), ring_bg: BG_SIDEBAR });
+        paint_avatar(
+            &p,
+            av,
+            &name,
+            color,
+            AvatarOpts { status: Some(status), speaking: self.is_speaking(uid), ring_bg: BG_SIDEBAR },
+        );
         let cs = self.users.get(&uid).map(|u| u.custom_status.clone()).unwrap_or_default();
         let y = if cs.is_empty() || offline { row.center().y } else { row.center().y - 8.0 };
-        let g = p.text(pos2(row.left() + 50.0, y), Align2::LEFT_CENTER, &name, FontId::proportional(15.0), if offline { MUTED } else { rgb(color) });
+        let g = p.text(
+            pos2(row.left() + 50.0, y),
+            Align2::LEFT_CENTER,
+            &name,
+            FontId::proportional(15.0),
+            if offline { MUTED } else { rgb(color) },
+        );
         if crown {
             p.text(pos2(g.right() + 6.0, y), Align2::LEFT_CENTER, "👑", FontId::proportional(12.0), YELLOW);
         }
         if !cs.is_empty() && !offline {
-            p.text(pos2(row.left() + 50.0, row.center().y + 9.0), Align2::LEFT_CENTER, cs, FontId::proportional(11.5), MUTED);
+            p.text(
+                pos2(row.left() + 50.0, row.center().y + 9.0),
+                Align2::LEFT_CENTER,
+                cs,
+                FontId::proportional(11.5),
+                MUTED,
+            );
         }
         if resp.clicked() {
             self.profile_popup = Some((uid, pos2(row.left() - 310.0, row.top())));
@@ -1226,7 +1546,9 @@ impl App {
                 online.push(m.clone());
             }
         }
-        let sort = |v: &mut Vec<MemberInfo>, app: &App| v.sort_by_key(|m| (std::cmp::Reverse(m.role), app.user_name(m.user_id).to_lowercase()));
+        let sort = |v: &mut Vec<MemberInfo>, app: &App| {
+            v.sort_by_key(|m| (std::cmp::Reverse(m.role), app.user_name(m.user_id).to_lowercase()))
+        };
         sort(&mut admins, self);
         sort(&mut online, self);
         sort(&mut offline, self);
@@ -1259,7 +1581,13 @@ impl App {
         ui.painter().rect_filled(banner, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, rgb(u.color).gamma_multiply(0.8));
         let av = Rect::from_center_size(pos2(banner.left() + 52.0, banner.bottom()), vec2(80.0, 80.0));
         ui.painter().circle_filled(av.center(), 46.0, BG_SIDEBAR);
-        paint_avatar(ui.painter(), av, &self.user_name(uid), u.color, AvatarOpts { status: Some(self.status_of(uid)), speaking: false, ring_bg: BG_SIDEBAR });
+        paint_avatar(
+            ui.painter(),
+            av,
+            &self.user_name(uid),
+            u.color,
+            AvatarOpts { status: Some(self.status_of(uid)), speaking: false, ring_bg: BG_SIDEBAR },
+        );
         ui.add_space(48.0);
         Frame::new().fill(BG_SERVERS).corner_radius(8).inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1286,7 +1614,15 @@ impl App {
                 }
             }
             ui.add_space(8.0);
-            if uid != me && ui.add(egui::Button::new(RichText::new("💬  Send Message").color(Color32::WHITE)).fill(ACCENT).min_size(vec2(ui.available_width(), 32.0))).clicked() {
+            if uid != me
+                && ui
+                    .add(
+                        egui::Button::new(RichText::new("💬  Send Message").color(Color32::WHITE))
+                            .fill(ACCENT)
+                            .min_size(vec2(ui.available_width(), 32.0)),
+                    )
+                    .clicked()
+            {
                 self.send(ClientMsg::OpenDm { user_id: uid });
                 self.profile_popup = None;
             }
@@ -1299,7 +1635,11 @@ impl App {
                         if my_role == Role::Owner {
                             let promote = their == Some(Role::Member);
                             if ui.button(if promote { "⬆ Make Admin" } else { "⬇ Remove Admin" }).clicked() {
-                                self.send(ClientMsg::SetRole { server_id: sid, user_id: uid, role: if promote { Role::Admin } else { Role::Member } });
+                                self.send(ClientMsg::SetRole {
+                                    server_id: sid,
+                                    user_id: uid,
+                                    role: if promote { Role::Admin } else { Role::Member },
+                                });
                             }
                         }
                         if ui.button(RichText::new("Kick").color(RED)).clicked() {
@@ -1329,7 +1669,9 @@ impl App {
         let mention_map = self.mention_map();
         let mctx = MentionCtx { users: &mention_map, my_id: self.my_id() };
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("{} results for \"{query}\"", results.len())).family(bold()).color(TEXT_BRIGHT));
+            ui.label(
+                RichText::new(format!("{} results for \"{query}\"", results.len())).family(bold()).color(TEXT_BRIGHT),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icon_button(ui, "×", "Close search", MUTED).clicked() {
                     self.search_results = None;
@@ -1348,12 +1690,20 @@ impl App {
                     ui.label(RichText::new(self.channel_title(m.channel_id)).size(11.5).color(MUTED));
                     ui.horizontal(|ui| {
                         avatar(ui, &self.user_name(m.author_id), self.user_color(m.author_id), 22.0, ring(BG_CHAT));
-                        ui.label(RichText::new(self.user_name(m.author_id)).family(bold()).color(rgb(self.user_color(m.author_id))));
+                        ui.label(
+                            RichText::new(self.user_name(m.author_id))
+                                .family(bold())
+                                .color(rgb(self.user_color(m.author_id))),
+                        );
                         ui.label(RichText::new(format_time(m.timestamp)).size(11.0).color(MUTED));
                     });
                     markdown::render(ui, &m.content, &mctx, 14.0);
                 });
-                if ui.interact(r.response.rect, Id::unique(("sr", m.id)), Sense::click()).on_hover_text("Jump to channel").clicked() {
+                if ui
+                    .interact(r.response.rect, Id::unique(("sr", m.id)), Sense::click())
+                    .on_hover_text("Jump to channel")
+                    .clicked()
+                {
                     open = Some(m.channel_id);
                 }
                 ui.add_space(6.0);
@@ -1377,7 +1727,9 @@ impl App {
         ui.add_space(12.0);
         ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
             if users.is_empty() {
-                ui.label(RichText::new("ยังไม่มีผู้ใช้คนอื่น — ชวนเพื่อนมาสมัครที่ server นี้ แล้วกด Invite People เพื่อเข้าห้อง").color(MUTED));
+                ui.label(
+                    RichText::new("ยังไม่มีผู้ใช้คนอื่น — ชวนเพื่อนมาสมัครที่ server นี้ แล้วกด Invite People เพื่อเข้าห้อง").color(MUTED),
+                );
             }
             for u in users {
                 ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), Stroke::new(1.0_f32, BG_INPUT));
@@ -1386,10 +1738,32 @@ impl App {
                     ui.painter().rect_filled(row, 6.0, BG_HOVER);
                 }
                 let av = Rect::from_center_size(pos2(row.left() + 26.0, row.center().y), vec2(36.0, 36.0));
-                paint_avatar(ui.painter(), av, &self.user_name(u.id), u.color, AvatarOpts { status: Some(self.status_of(u.id)), speaking: false, ring_bg: BG_CHAT });
-                ui.painter().text(pos2(row.left() + 56.0, row.center().y - 9.0), Align2::LEFT_CENTER, self.user_name(u.id), FontId::proportional(15.5), TEXT_BRIGHT);
-                let sub = if u.custom_status.is_empty() { self.status_of(u.id).label().to_string() } else { u.custom_status.clone() };
-                ui.painter().text(pos2(row.left() + 56.0, row.center().y + 10.0), Align2::LEFT_CENTER, sub, FontId::proportional(12.5), MUTED);
+                paint_avatar(
+                    ui.painter(),
+                    av,
+                    &self.user_name(u.id),
+                    u.color,
+                    AvatarOpts { status: Some(self.status_of(u.id)), speaking: false, ring_bg: BG_CHAT },
+                );
+                ui.painter().text(
+                    pos2(row.left() + 56.0, row.center().y - 9.0),
+                    Align2::LEFT_CENTER,
+                    self.user_name(u.id),
+                    FontId::proportional(15.5),
+                    TEXT_BRIGHT,
+                );
+                let sub = if u.custom_status.is_empty() {
+                    self.status_of(u.id).label().to_string()
+                } else {
+                    u.custom_status.clone()
+                };
+                ui.painter().text(
+                    pos2(row.left() + 56.0, row.center().y + 10.0),
+                    Align2::LEFT_CENTER,
+                    sub,
+                    FontId::proportional(12.5),
+                    MUTED,
+                );
                 let btn = Rect::from_center_size(pos2(row.right() - 30.0, row.center().y), vec2(36.0, 36.0));
                 let br = ui.interact(btn, Id::unique(("dmbtn", u.id)), Sense::click());
                 ui.painter().circle_filled(btn.center(), 18.0, if br.hovered() { BG_SERVERS } else { BG_SIDEBAR });
@@ -1410,13 +1784,26 @@ impl App {
         if let Some((uid, pos)) = self.profile_popup {
             let server_id = self.current_server_id();
             let screen = ctx.content_rect();
-            let pos = pos2(pos.x.clamp(8.0, screen.right() - 310.0), pos.y.clamp(8.0, (screen.bottom() - 460.0).max(8.0)));
-            let resp = egui::Area::new(Id::unique("profile_popup")).fixed_pos(pos).order(egui::Order::Foreground).show(ctx, |ui| {
-                Frame::new().fill(BG_SIDEBAR).corner_radius(8).shadow(egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(120) }).show(ui, |ui| {
-                    ui.set_width(300.0);
-                    self.profile_card(ui, uid, server_id);
-                });
-            });
+            let pos =
+                pos2(pos.x.clamp(8.0, screen.right() - 310.0), pos.y.clamp(8.0, (screen.bottom() - 460.0).max(8.0)));
+            let resp = egui::Area::new(Id::unique("profile_popup")).fixed_pos(pos).order(egui::Order::Foreground).show(
+                ctx,
+                |ui| {
+                    Frame::new()
+                        .fill(BG_SIDEBAR)
+                        .corner_radius(8)
+                        .shadow(egui::Shadow {
+                            offset: [0, 4],
+                            blur: 16,
+                            spread: 0,
+                            color: Color32::from_black_alpha(120),
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width(300.0);
+                            self.profile_card(ui, uid, server_id);
+                        });
+                },
+            );
             let pressed_outside = ctx.input(|i| i.pointer.any_pressed()) && !resp.response.contains_pointer();
             if pressed_outside || ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.profile_popup = None;
@@ -1434,22 +1821,46 @@ impl App {
                 (pos2(x, self.emoji_pos.y + 34.0), Align2::LEFT_TOP)
             };
             let mut chosen = None;
-            let resp = egui::Area::new(Id::unique("emoji_picker")).fixed_pos(pos).pivot(pivot).order(egui::Order::Foreground).show(ctx, |ui| {
-                Frame::new().fill(BG_SIDEBAR).corner_radius(8).inner_margin(Margin::same(8)).shadow(egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(120) }).show(ui, |ui| {
-                    ui.set_width(310.0);
-                    section_label(ui, if matches!(target, EmojiTarget::Reaction(_)) { "ADD REACTION" } else { "EMOJI" });
-                    egui::Grid::new("emoji_grid").spacing(vec2(2.0, 2.0)).show(ui, |ui| {
-                        for (i, e) in EMOJIS.iter().enumerate() {
-                            if ui.add(egui::Button::new(RichText::new(*e).size(22.0)).frame(false).min_size(vec2(34.0, 34.0))).clicked() {
-                                chosen = Some(*e);
-                            }
-                            if i % 8 == 7 {
-                                ui.end_row();
-                            }
-                        }
-                    });
+            let resp = egui::Area::new(Id::unique("emoji_picker"))
+                .fixed_pos(pos)
+                .pivot(pivot)
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(BG_SIDEBAR)
+                        .corner_radius(8)
+                        .inner_margin(Margin::same(8))
+                        .shadow(egui::Shadow {
+                            offset: [0, 4],
+                            blur: 16,
+                            spread: 0,
+                            color: Color32::from_black_alpha(120),
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width(310.0);
+                            section_label(
+                                ui,
+                                if matches!(target, EmojiTarget::Reaction(_)) { "ADD REACTION" } else { "EMOJI" },
+                            );
+                            egui::Grid::new("emoji_grid").spacing(vec2(2.0, 2.0)).show(ui, |ui| {
+                                for (i, e) in EMOJIS.iter().enumerate() {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new(*e).size(22.0))
+                                                .frame(false)
+                                                .min_size(vec2(34.0, 34.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        chosen = Some(*e);
+                                    }
+                                    if i % 8 == 7 {
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+                        });
                 });
-            });
             if let Some(e) = chosen {
                 match target {
                     EmojiTarget::Input => {
@@ -1459,7 +1870,9 @@ impl App {
                     EmojiTarget::Reaction(id) => self.send(ClientMsg::React { message_id: id, emoji: e.to_string() }),
                 }
                 self.emoji_picker = None;
-            } else if ctx.input(|i| i.key_pressed(Key::Escape)) || (ctx.input(|i| i.pointer.any_pressed()) && !resp.response.contains_pointer()) {
+            } else if ctx.input(|i| i.key_pressed(Key::Escape))
+                || (ctx.input(|i| i.pointer.any_pressed()) && !resp.response.contains_pointer())
+            {
                 self.emoji_picker = None;
             }
         }
@@ -1467,28 +1880,41 @@ impl App {
         // status menu
         if self.status_menu_open {
             let screen = ctx.content_rect();
-            let resp = egui::Area::new(Id::unique("status_menu")).fixed_pos(pos2(80.0, screen.bottom() - 260.0)).order(egui::Order::Foreground).show(ctx, |ui| {
-                Frame::new().fill(BG_FLOAT).corner_radius(8).inner_margin(Margin::same(8)).show(ui, |ui| {
-                    ui.set_width(220.0);
-                    for s in [Status::Online, Status::Idle, Status::Dnd, Status::Invisible] {
-                        let r = ui.horizontal(|ui| {
-                            let (dot, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                            ui.painter().circle_filled(dot.center(), 5.0, status_color(s));
-                            ui.label(RichText::new(s.label()).color(if s == self.my_status { TEXT_BRIGHT } else { TEXT }));
-                        });
-                        let r = ui.interact(r.response.rect.expand(3.0), Id::unique(("status", s as u8)), Sense::click());
-                        if r.hovered() {
-                            ui.painter().rect_filled(r.rect, 4.0, ACCENT.gamma_multiply(0.25));
+            let resp = egui::Area::new(Id::unique("status_menu"))
+                .fixed_pos(pos2(80.0, screen.bottom() - 260.0))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    Frame::new().fill(BG_FLOAT).corner_radius(8).inner_margin(Margin::same(8)).show(ui, |ui| {
+                        ui.set_width(220.0);
+                        for s in [Status::Online, Status::Idle, Status::Dnd, Status::Invisible] {
+                            let r = ui.horizontal(|ui| {
+                                let (dot, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                                ui.painter().circle_filled(dot.center(), 5.0, status_color(s));
+                                ui.label(RichText::new(s.label()).color(if s == self.my_status {
+                                    TEXT_BRIGHT
+                                } else {
+                                    TEXT
+                                }));
+                            });
+                            let r = ui.interact(
+                                r.response.rect.expand(3.0),
+                                Id::unique(("status", s as u8)),
+                                Sense::click(),
+                            );
+                            if r.hovered() {
+                                ui.painter().rect_filled(r.rect, 4.0, ACCENT.gamma_multiply(0.25));
+                            }
+                            if r.clicked() {
+                                self.my_status = s;
+                                self.send(ClientMsg::SetStatus { status: s });
+                                self.status_menu_open = false;
+                            }
                         }
-                        if r.clicked() {
-                            self.my_status = s;
-                            self.send(ClientMsg::SetStatus { status: s });
-                            self.status_menu_open = false;
-                        }
-                    }
+                    });
                 });
-            });
-            if ctx.input(|i| i.key_pressed(Key::Escape)) || (ctx.input(|i| i.pointer.any_pressed()) && !resp.response.contains_pointer()) {
+            if ctx.input(|i| i.key_pressed(Key::Escape))
+                || (ctx.input(|i| i.pointer.any_pressed()) && !resp.response.contains_pointer())
+            {
                 self.status_menu_open = false;
             }
         }
@@ -1559,11 +1985,18 @@ impl App {
 
     fn toast_ui(&mut self, ctx: &egui::Context) {
         if let Some((msg, _, err)) = &self.toast {
-            egui::Area::new(Id::unique("toast")).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -90.0)).order(egui::Order::Tooltip).show(ctx, |ui| {
-                Frame::new().fill(if *err { RED } else { GREEN }).corner_radius(6).inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
-                    ui.label(RichText::new(msg).color(Color32::WHITE));
+            egui::Area::new(Id::unique("toast"))
+                .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -90.0))
+                .order(egui::Order::Tooltip)
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(if *err { RED } else { GREEN })
+                        .corner_radius(6)
+                        .inner_margin(Margin::symmetric(14, 8))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(msg).color(Color32::WHITE));
+                        });
                 });
-            });
         }
     }
 
@@ -1596,7 +2029,9 @@ impl App {
                     let r = text_field(ui, name, "", false);
                     r.request_focus();
                     ui.add_space(14.0);
-                    if primary_button(ui, "Create", ACCENT) || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
+                    if primary_button(ui, "Create", ACCENT)
+                        || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+                    {
                         send = Some(ClientMsg::CreateServer { name: name.clone() });
                     }
                 });
@@ -1609,7 +2044,9 @@ impl App {
                     let r = text_field(ui, code, "e.g. 4f9a2c1b", false);
                     r.request_focus();
                     ui.add_space(14.0);
-                    if primary_button(ui, "Join Server", ACCENT) || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
+                    if primary_button(ui, "Join Server", ACCENT)
+                        || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+                    {
                         send = Some(ClientMsg::JoinInvite { code: code.clone() });
                     }
                 });
@@ -1623,15 +2060,23 @@ impl App {
                     });
                     ui.add_space(8.0);
                     field_label(ui, "CHANNEL NAME");
-                    let r = text_field(ui, name, if *kind == ChannelKind::Text { "new-channel" } else { "Lounge" }, false);
+                    let r =
+                        text_field(ui, name, if *kind == ChannelKind::Text { "new-channel" } else { "Lounge" }, false);
                     if *kind == ChannelKind::Text {
                         ui.add_space(8.0);
                         field_label(ui, "TOPIC (optional)");
                         text_field(ui, topic, "", false);
                     }
                     ui.add_space(14.0);
-                    if primary_button(ui, "Create Channel", ACCENT) || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
-                        send = Some(ClientMsg::CreateChannel { server_id: *server_id, name: name.clone(), topic: topic.clone(), kind: *kind });
+                    if primary_button(ui, "Create Channel", ACCENT)
+                        || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+                    {
+                        send = Some(ClientMsg::CreateChannel {
+                            server_id: *server_id,
+                            name: name.clone(),
+                            topic: topic.clone(),
+                            kind: *kind,
+                        });
                     }
                 });
             }
@@ -1644,7 +2089,11 @@ impl App {
                     text_field(ui, topic, "", false);
                     ui.add_space(14.0);
                     if primary_button(ui, "Save Changes", ACCENT) {
-                        send = Some(ClientMsg::EditChannel { channel_id: *channel_id, name: name.clone(), topic: topic.clone() });
+                        send = Some(ClientMsg::EditChannel {
+                            channel_id: *channel_id,
+                            name: name.clone(),
+                            topic: topic.clone(),
+                        });
                     }
                 });
             }
@@ -1666,17 +2115,32 @@ impl App {
                     match code {
                         Some(c) => {
                             ui.horizontal(|ui| {
-                                Frame::new().fill(BG_SERVERS).corner_radius(4).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
-                                    ui.label(RichText::new(c.as_str()).monospace().size(20.0).color(TEXT_BRIGHT));
-                                });
-                                if ui.add(egui::Button::new(RichText::new("Copy").color(Color32::WHITE)).fill(ACCENT).min_size(vec2(80.0, 38.0))).clicked() {
+                                Frame::new()
+                                    .fill(BG_SERVERS)
+                                    .corner_radius(4)
+                                    .inner_margin(Margin::symmetric(12, 8))
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new(c.as_str()).monospace().size(20.0).color(TEXT_BRIGHT));
+                                    });
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new("Copy").color(Color32::WHITE))
+                                            .fill(ACCENT)
+                                            .min_size(vec2(80.0, 38.0)),
+                                    )
+                                    .clicked()
+                                {
                                     ui.ctx().copy_text(c.clone());
                                     self.toast = Some(("Copied!".into(), std::time::Instant::now(), false));
                                 }
                             });
                             if let Some(h) = &self.hosting {
                                 ui.add_space(8.0);
-                                ui.label(RichText::new(format!("Server address สำหรับเพื่อนใน LAN: {h}")).color(MUTED).size(12.5));
+                                ui.label(
+                                    RichText::new(format!("Server address สำหรับเพื่อนใน LAN: {h}"))
+                                        .color(MUTED)
+                                        .size(12.5),
+                                );
                             }
                         }
                         None => {
@@ -1695,9 +2159,23 @@ impl App {
                     ui.add_space(8.0);
                     let f = filter.to_lowercase();
                     ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                        for u in users.iter().filter(|u| f.is_empty() || u.username.to_lowercase().contains(&f) || u.display_name.to_lowercase().contains(&f)) {
+                        for u in users.iter().filter(|u| {
+                            f.is_empty()
+                                || u.username.to_lowercase().contains(&f)
+                                || u.display_name.to_lowercase().contains(&f)
+                        }) {
                             let r = ui.horizontal(|ui| {
-                                avatar(ui, &self.user_name(u.id), u.color, 30.0, AvatarOpts { status: Some(self.status_of(u.id)), speaking: false, ring_bg: BG_CHAT });
+                                avatar(
+                                    ui,
+                                    &self.user_name(u.id),
+                                    u.color,
+                                    30.0,
+                                    AvatarOpts {
+                                        status: Some(self.status_of(u.id)),
+                                        speaking: false,
+                                        ring_bg: BG_CHAT,
+                                    },
+                                );
                                 ui.label(RichText::new(self.user_name(u.id)).color(TEXT_BRIGHT));
                                 ui.label(RichText::new(&u.username).color(MUTED).size(12.0));
                             });
@@ -1815,7 +2293,14 @@ impl App {
                             cancelled = true;
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.add(egui::Button::new(RichText::new("Confirm").color(Color32::WHITE)).fill(RED).min_size(vec2(100.0, 34.0))).clicked() {
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("Confirm").color(Color32::WHITE))
+                                        .fill(RED)
+                                        .min_size(vec2(100.0, 34.0)),
+                                )
+                                .clicked()
+                            {
                                 send = Some(action.clone());
                             }
                         });

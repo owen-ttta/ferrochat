@@ -44,13 +44,34 @@ pub enum SettingsTab {
 
 pub enum Modal {
     AddServer,
-    CreateServer { name: String },
-    JoinServer { code: String },
-    CreateChannel { server_id: i64, name: String, topic: String, kind: ChannelKind },
-    EditChannel { channel_id: i64, name: String, topic: String },
-    ServerSettings { server_id: i64, name: String },
-    Invite { server_id: i64, code: Option<String> },
-    NewDm { filter: String },
+    CreateServer {
+        name: String,
+    },
+    JoinServer {
+        code: String,
+    },
+    CreateChannel {
+        server_id: i64,
+        name: String,
+        topic: String,
+        kind: ChannelKind,
+    },
+    EditChannel {
+        channel_id: i64,
+        name: String,
+        topic: String,
+    },
+    ServerSettings {
+        server_id: i64,
+        name: String,
+    },
+    Invite {
+        server_id: i64,
+        code: Option<String>,
+    },
+    NewDm {
+        filter: String,
+    },
     Settings {
         tab: SettingsTab,
         display_name: String,
@@ -60,7 +81,11 @@ pub enum Modal {
         old_pw: String,
         new_pw: String,
     },
-    Confirm { title: String, body: String, action: ClientMsg },
+    Confirm {
+        title: String,
+        body: String,
+        action: ClientMsg,
+    },
 }
 
 pub struct App {
@@ -417,9 +442,7 @@ impl App {
             .get(&sid)
             .copied()
             .filter(|c| self.channel(*c).is_some())
-            .or_else(|| {
-                self.server(sid)?.channels.iter().find(|c| c.kind == ChannelKind::Text).map(|c| c.id)
-            });
+            .or_else(|| self.server(sid)?.channels.iter().find(|c| c.kind == ChannelKind::Text).map(|c| c.id));
         match target {
             Some(c) => self.open_channel(c),
             None => self.current_channel = None,
@@ -502,12 +525,7 @@ impl App {
             NewAttachment { filename, data: base64::engine::general_purpose::STANDARD.encode(bytes) }
         });
         let reply_to = self.reply_to.take().map(|m| m.id);
-        self.send(ClientMsg::SendMessage {
-            channel_id: ch,
-            content: text,
-            reply_to,
-            attachment,
-        });
+        self.send(ClientMsg::SendMessage { channel_id: ch, content: text, reply_to, attachment });
         self.input.clear();
         self.last_typing_sent = None;
         self.scroll_to_bottom = true;

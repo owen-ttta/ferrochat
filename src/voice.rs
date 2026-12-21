@@ -43,7 +43,7 @@ impl Mixer {
         let mut inner = self.inner.lock().unwrap();
         let mut energy = 0.0f32;
         let track = inner.tracks.entry(uid).or_default();
-        for c in pcm.chunks_exact(2) {
+        for c in pcm.as_chunks::<2>().0 {
             let s = i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0;
             energy += s * s;
             track.q.push_back(s);

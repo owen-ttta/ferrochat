@@ -219,8 +219,13 @@ pub enum ClientMsg {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ServerMsg {
-    AuthOk { token: String, me: UserInfo },
-    AuthError { message: String },
+    AuthOk {
+        token: String,
+        me: UserInfo,
+    },
+    AuthError {
+        message: String,
+    },
     Ready {
         servers: Vec<ServerInfo>,
         dms: Vec<DmInfo>,
@@ -229,23 +234,65 @@ pub enum ServerMsg {
         presence: Vec<(UserId, Status)>,
         voice: Vec<(i64, Vec<VoiceMember>)>,
     },
-    History { channel_id: i64, before: Option<i64>, messages: Vec<ChatMessage>, has_more: bool },
-    NewMessage { message: ChatMessage },
-    MessageUpdated { message: ChatMessage },
-    MessageDeleted { channel_id: i64, message_id: i64 },
-    Pins { channel_id: i64, messages: Vec<ChatMessage> },
-    SearchResults { query: String, messages: Vec<ChatMessage> },
-    Typing { channel_id: i64, user_id: UserId },
+    History {
+        channel_id: i64,
+        before: Option<i64>,
+        messages: Vec<ChatMessage>,
+        has_more: bool,
+    },
+    NewMessage {
+        message: ChatMessage,
+    },
+    MessageUpdated {
+        message: ChatMessage,
+    },
+    MessageDeleted {
+        channel_id: i64,
+        message_id: i64,
+    },
+    Pins {
+        channel_id: i64,
+        messages: Vec<ChatMessage>,
+    },
+    SearchResults {
+        query: String,
+        messages: Vec<ChatMessage>,
+    },
+    Typing {
+        channel_id: i64,
+        user_id: UserId,
+    },
 
-    ServerUpdated { server: ServerInfo },
-    ServerRemoved { server_id: i64 },
-    InviteCreated { server_id: i64, code: String },
-    DmOpened { dm: DmInfo, focus: bool },
+    ServerUpdated {
+        server: ServerInfo,
+    },
+    ServerRemoved {
+        server_id: i64,
+    },
+    InviteCreated {
+        server_id: i64,
+        code: String,
+    },
+    DmOpened {
+        dm: DmInfo,
+        focus: bool,
+    },
 
-    UserUpdated { user: UserInfo },
-    Presence { user_id: UserId, status: Status },
-    VoiceStates { voice: Vec<(i64, Vec<VoiceMember>)> },
+    UserUpdated {
+        user: UserInfo,
+    },
+    Presence {
+        user_id: UserId,
+        status: Status,
+    },
+    VoiceStates {
+        voice: Vec<(i64, Vec<VoiceMember>)>,
+    },
 
-    Info { message: String },
-    Error { message: String },
+    Info {
+        message: String,
+    },
+    Error {
+        message: String,
+    },
 }

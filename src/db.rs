@@ -169,7 +169,8 @@ pub fn server(db: &Db, id: i64) -> rusqlite::Result<Option<ServerInfo>> {
     else {
         return Ok(None);
     };
-    let mut st = db.prepare("SELECT id, server_id, name, topic, kind FROM channels WHERE server_id = ?1 ORDER BY kind, id")?;
+    let mut st =
+        db.prepare("SELECT id, server_id, name, topic, kind FROM channels WHERE server_id = ?1 ORDER BY kind, id")?;
     let channels = st.query_map([id], row_channel)?.collect::<Result<_, _>>()?;
     let mut st = db.prepare("SELECT user_id, role FROM members WHERE server_id = ?1 ORDER BY joined_at")?;
     let members = st
@@ -316,7 +317,8 @@ fn row_msg(row: &Row) -> rusqlite::Result<ChatMessage> {
 fn fill_reactions(db: &Db, msgs: &mut [ChatMessage]) -> rusqlite::Result<()> {
     let mut st = db.prepare("SELECT emoji, user_id FROM reactions WHERE message_id = ?1 ORDER BY created_at")?;
     for m in msgs.iter_mut() {
-        let rows: Vec<(String, i64)> = st.query_map([m.id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        let rows: Vec<(String, i64)> =
+            st.query_map([m.id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
         let mut out: Vec<Reaction> = vec![];
         for (emoji, uid) in rows {
             match out.iter_mut().find(|x| x.emoji == emoji) {

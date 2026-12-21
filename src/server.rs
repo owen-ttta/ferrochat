@@ -95,12 +95,8 @@ async fn file_handler(State(st): State<St>, AxPath((key, _name)): AxPath<(String
     if key.is_empty() || !key.chars().all(|c| c.is_ascii_hexdigit()) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let mime: Option<String> = st
-        .db
-        .lock()
-        .unwrap()
-        .query_row("SELECT mime FROM attachments WHERE key = ?1", [&key], |r| r.get(0))
-        .ok();
+    let mime: Option<String> =
+        st.db.lock().unwrap().query_row("SELECT mime FROM attachments WHERE key = ?1", [&key], |r| r.get(0)).ok();
     let Some(mime) = mime else { return StatusCode::NOT_FOUND.into_response() };
     match tokio::fs::read(st.files_dir.join(&key)).await {
         Ok(bytes) => Response::builder()
@@ -179,7 +175,11 @@ impl AppState {
     fn voice_map(&self) -> Vec<(i64, Vec<VoiceMember>)> {
         let mut m: HashMap<i64, Vec<VoiceMember>> = HashMap::new();
         for (uid, s) in self.voice.lock().unwrap().iter() {
-            m.entry(s.channel_id).or_default().push(VoiceMember { user_id: *uid, muted: s.muted, deafened: s.deafened });
+            m.entry(s.channel_id).or_default().push(VoiceMember {
+                user_id: *uid,
+                muted: s.muted,
+                deafened: s.deafened,
+            });
         }
         let mut out: Vec<(i64, Vec<VoiceMember>)> = m.into_iter().collect();
         for (_, v) in out.iter_mut() {
@@ -217,7 +217,8 @@ impl AppState {
     fn drop_voice_in_server(&self, db: &Db, server_id: i64, only_user: Option<UserId>) {
         let mut changed = false;
         self.voice.lock().unwrap().retain(|uid, slot| {
-            let in_server = db::channel(db, slot.channel_id).ok().flatten().and_then(|c| c.server_id) == Some(server_id);
+            let in_server =
+                db::channel(db, slot.channel_id).ok().flatten().and_then(|c| c.server_id) == Some(server_id);
             let hit = in_server && only_user.is_none_or(|u| u == *uid);
             changed |= hit;
             !hit
@@ -531,16 +532,14 @@ fn handle_msg(st: &AppState, me: UserId, conn_id: u64, msg: ClientMsg) -> anyhow
             };
             let key = match attachment {
                 Some(a) => {
-                    let bytes = base64::engine::general_purpose::STANDARD.decode(a.data.as_bytes()).context("bad attachment")?;
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(a.data.as_bytes())
+                        .context("bad attachment")?;
                     if bytes.len() > MAX_ATTACHMENT_BYTES {
                         bail!("File too large (max {} MB)", MAX_ATTACHMENT_BYTES / 1024 / 1024);
                     }
-                    let filename: String = a
-                        .filename
-                        .chars()
-                        .filter(|c| !matches!(c, '/' | '\\' | '\0'))
-                        .take(100)
-                        .collect();
+                    let filename: String =
+                        a.filename.chars().filter(|c| !matches!(c, '/' | '\\' | '\0')).take(100).collect();
                     let filename = if filename.is_empty() { "file".to_string() } else { filename };
                     let key = uuid::Uuid::new_v4().simple().to_string();
                     std::fs::write(st.files_dir.join(&key), &bytes)?;
@@ -766,7 +765,10 @@ fn handle_msg(st: &AppState, me: UserId, conn_id: u64, msg: ClientMsg) -> anyhow
                     bail!("Channel name cannot be empty");
                 }
                 let topic: String = topic.trim().chars().take(200).collect();
-                db.execute("UPDATE channels SET name = ?1, topic = ?2 WHERE id = ?3", params![name, topic, channel_id])?;
+                db.execute(
+                    "UPDATE channels SET name = ?1, topic = ?2 WHERE id = ?3",
+                    params![name, topic, channel_id],
+                )?;
                 sid
             };
             st.push_server(sid)?;
@@ -777,11 +779,10 @@ fn handle_msg(st: &AppState, me: UserId, conn_id: u64, msg: ClientMsg) -> anyhow
                 let Some(ch) = db::channel(&db, channel_id)? else { bail!("Channel not found") };
                 let Some(sid) = ch.server_id else { bail!("Cannot delete a DM") };
                 require_role(&db, sid, me, Role::Admin)?;
-                let n: i64 = db.query_row(
-                    "SELECT COUNT(*) FROM channels WHERE server_id = ?1 AND kind = 'Text'",
-                    [sid],
-                    |r| r.get(0),
-                )?;
+                let n: i64 =
+                    db.query_row("SELECT COUNT(*) FROM channels WHERE server_id = ?1 AND kind = 'Text'", [sid], |r| {
+                        r.get(0)
+                    })?;
                 if ch.kind == ChannelKind::Text && n <= 1 {
                     bail!("A server needs at least one text channel");
                 }
@@ -852,7 +853,10 @@ fn handle_msg(st: &AppState, me: UserId, conn_id: u64, msg: ClientMsg) -> anyhow
                 Status::Offline => Status::Invisible,
                 s => s,
             };
-            st.db.lock().unwrap().execute("UPDATE users SET status = ?1 WHERE id = ?2", params![format!("{s:?}"), me])?;
+            st.db
+                .lock()
+                .unwrap()
+                .execute("UPDATE users SET status = ?1 WHERE id = ?2", params![format!("{s:?}"), me])?;
             st.broadcast_presence(me);
         }
         ClientMsg::ChangePassword { old, new } => {
@@ -877,10 +881,7 @@ fn handle_msg(st: &AppState, me: UserId, conn_id: u64, msg: ClientMsg) -> anyhow
                     bail!("Not a voice channel");
                 }
             }
-            st.voice
-                .lock()
-                .unwrap()
-                .insert(me, VoiceSlot { channel_id, conn_id, muted: false, deafened: false });
+            st.voice.lock().unwrap().insert(me, VoiceSlot { channel_id, conn_id, muted: false, deafened: false });
             st.broadcast_voice();
         }
         ClientMsg::VoiceLeave => {

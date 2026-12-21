@@ -78,17 +78,14 @@ fn ui_screenshots() {
     let (mut nok, nok_me, _) = rt.block_on(bot(&url, "nok"));
 
     // the GUI user
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(1320.0, 820.0))
-        .wgpu()
-        .build_eframe(|cc| {
-            // eframe adds this automatically in the real app
-            cc.egui_ctx.add_font_provider(std::sync::Arc::new(egui_system_font_provider::SystemFontProvider::new()));
-            crate::setup_fonts(&cc.egui_ctx);
-            crate::setup_style(&cc.egui_ctx);
-            egui_extras::install_image_loaders(&cc.egui_ctx);
-            FerroChat(App::new(cc))
-        });
+    let mut h = Harness::builder().with_size(egui::vec2(1320.0, 820.0)).wgpu().build_eframe(|cc| {
+        // eframe adds this automatically in the real app
+        cc.egui_ctx.add_font_provider(std::sync::Arc::new(egui_system_font_provider::SystemFontProvider::new()));
+        crate::setup_fonts(&cc.egui_ctx);
+        crate::setup_style(&cc.egui_ctx);
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        FerroChat(App::new(cc))
+    });
     {
         let app = &mut h.state_mut().0;
         app.host_server = false;
@@ -112,22 +109,84 @@ fn ui_screenshots() {
 
     // conversation from the bots
     rt.block_on(async {
-        tx(&mut owner, ClientMsg::UpdateProfile { display_name: "สมชาย".into(), about: "Rustacean 🦀 จากโคราช".into(), custom_status: "กำลังเขียน Rust".into(), color: 0x5865F2 }).await;
-        tx(&mut nok, ClientMsg::UpdateProfile { display_name: "Nok".into(), about: "".into(), custom_status: "☕ coffee time".into(), color: 0xEB459E }).await;
-        tx(&mut owner, ClientMsg::SendMessage { channel_id: general, content: "สวัสดีทุกคน! ยินดีต้อนรับสู่ **FerroChat** 🎉".into(), reply_to: None, attachment: None }).await;
-        tx(&mut owner, ClientMsg::SendMessage { channel_id: general, content: "ลองพิมพ์ *ตัวเอียง*, ~~ขีดฆ่า~~, `inline code` หรือ link https://www.rust-lang.org ได้นะ".into(), reply_to: None, attachment: None }).await;
-        tx(&mut nok, ClientMsg::SendMessage { channel_id: general, content: "@ploy มาเข้าห้องเสียงกัน 🔊".into(), reply_to: None, attachment: None }).await;
-        tx(&mut nok, ClientMsg::SendMessage { channel_id: general, content: "```rust\nfn main() {\n    println!(\"สวัสดี ชาวโลก\");\n}\n```".into(), reply_to: None, attachment: None }).await;
+        tx(
+            &mut owner,
+            ClientMsg::UpdateProfile {
+                display_name: "สมชาย".into(),
+                about: "Rustacean 🦀 จากโคราช".into(),
+                custom_status: "กำลังเขียน Rust".into(),
+                color: 0x5865F2,
+            },
+        )
+        .await;
+        tx(
+            &mut nok,
+            ClientMsg::UpdateProfile {
+                display_name: "Nok".into(),
+                about: "".into(),
+                custom_status: "☕ coffee time".into(),
+                color: 0xEB459E,
+            },
+        )
+        .await;
+        tx(
+            &mut owner,
+            ClientMsg::SendMessage {
+                channel_id: general,
+                content: "สวัสดีทุกคน! ยินดีต้อนรับสู่ **FerroChat** 🎉".into(),
+                reply_to: None,
+                attachment: None,
+            },
+        )
+        .await;
+        tx(
+            &mut owner,
+            ClientMsg::SendMessage {
+                channel_id: general,
+                content: "ลองพิมพ์ *ตัวเอียง*, ~~ขีดฆ่า~~, `inline code` หรือ link https://www.rust-lang.org ได้นะ".into(),
+                reply_to: None,
+                attachment: None,
+            },
+        )
+        .await;
+        tx(
+            &mut nok,
+            ClientMsg::SendMessage {
+                channel_id: general,
+                content: "@ploy มาเข้าห้องเสียงกัน 🔊".into(),
+                reply_to: None,
+                attachment: None,
+            },
+        )
+        .await;
+        tx(
+            &mut nok,
+            ClientMsg::SendMessage {
+                channel_id: general,
+                content: "```rust\nfn main() {\n    println!(\"สวัสดี ชาวโลก\");\n}\n```".into(),
+                reply_to: None,
+                attachment: None,
+            },
+        )
+        .await;
         // a small generated PNG attachment
         let mut png = std::io::Cursor::new(Vec::new());
-        let img = image::RgbaImage::from_fn(240, 140, |x, y| image::Rgba([(x as u8).wrapping_mul(1), (y * 2) as u8, 160, 255]));
+        let img = image::RgbaImage::from_fn(240, 140, |x, y| {
+            image::Rgba([(x as u8).wrapping_mul(1), (y * 2) as u8, 160, 255])
+        });
         img.write_to(&mut png, image::ImageFormat::Png).unwrap();
-        tx(&mut owner, ClientMsg::SendMessage {
-            channel_id: general,
-            content: "ภาพจากทริปที่แล้ว 📷".into(),
-            reply_to: None,
-            attachment: Some(NewAttachment { filename: "trip.png".into(), data: base64::engine::general_purpose::STANDARD.encode(png.into_inner()) }),
-        })
+        tx(
+            &mut owner,
+            ClientMsg::SendMessage {
+                channel_id: general,
+                content: "ภาพจากทริปที่แล้ว 📷".into(),
+                reply_to: None,
+                attachment: Some(NewAttachment {
+                    filename: "trip.png".into(),
+                    data: base64::engine::general_purpose::STANDARD.encode(png.into_inner()),
+                }),
+            },
+        )
         .await;
         tx(&mut owner, ClientMsg::SetStatus { status: Status::Idle }).await;
         tx(&mut owner, ClientMsg::VoiceJoin { channel_id: voice_ch }).await;
@@ -142,7 +201,16 @@ fn ui_screenshots() {
         tx(&mut owner, ClientMsg::React { message_id: ids[0], emoji: "🔥".into() }).await;
         tx(&mut nok, ClientMsg::React { message_id: ids[0], emoji: "🦀".into() }).await;
         tx(&mut owner, ClientMsg::SetPinned { message_id: ids[0], pinned: true }).await;
-        tx(&mut owner, ClientMsg::SendMessage { channel_id: general, content: "เห็นด้วย 👍".into(), reply_to: Some(ids[2]), attachment: None }).await;
+        tx(
+            &mut owner,
+            ClientMsg::SendMessage {
+                channel_id: general,
+                content: "เห็นด้วย 👍".into(),
+                reply_to: Some(ids[2]),
+                attachment: None,
+            },
+        )
+        .await;
         tx(&mut nok, ClientMsg::Typing { channel_id: general }).await;
     });
     pump(&mut h, 3.0, |_| false);
@@ -160,7 +228,16 @@ fn ui_screenshots() {
     pump(&mut h, 2.0, |a| !a.dms.is_empty());
     let dm = h.state().0.dms[0].channel_id;
     rt.block_on(async {
-        tx(&mut nok, ClientMsg::SendMessage { channel_id: dm, content: "แอบมาคุยส่วนตัว 🤫 ว่างไหม?".into(), reply_to: None, attachment: None }).await;
+        tx(
+            &mut nok,
+            ClientMsg::SendMessage {
+                channel_id: dm,
+                content: "แอบมาคุยส่วนตัว 🤫 ว่างไหม?".into(),
+                reply_to: None,
+                attachment: None,
+            },
+        )
+        .await;
     });
     pump(&mut h, 1.0, |_| false);
     h.state_mut().0.open_channel(dm);
@@ -222,7 +299,6 @@ fn all_ui_glyphs_exist() {
     let mut h = Harness::builder().with_size(egui::vec2(400.0, 300.0)).build_eframe(|cc| {
         cc.egui_ctx.add_font_provider(std::sync::Arc::new(egui_system_font_provider::SystemFontProvider::new()));
         crate::setup_fonts(&cc.egui_ctx);
-        egui::Label::new("warmup");
         crate::FerroChat(App::new(cc))
     });
     h.step();
@@ -240,5 +316,9 @@ fn all_ui_glyphs_exist() {
         .into_iter()
         .filter(|c| !h.ctx.fonts_mut(|f| f.has_glyph(&egui::FontId::proportional(14.0), *c)))
         .collect();
-    assert!(missing.is_empty(), "missing glyphs: {:?}", missing.iter().map(|c| format!("{c} U+{:04X}", *c as u32)).collect::<Vec<_>>());
+    assert!(
+        missing.is_empty(),
+        "missing glyphs: {:?}",
+        missing.iter().map(|c| format!("{c} U+{:04X}", *c as u32)).collect::<Vec<_>>()
+    );
 }

@@ -20,9 +20,8 @@ pub const LINK: Color32 = Color32::from_rgb(0x00, 0xA8, 0xFC);
 pub const MENTION_BG: Color32 = Color32::from_rgba_premultiplied(0x3C, 0x34, 0x1C, 0xFF);
 pub const MENTION_BAR: Color32 = Color32::from_rgb(0xF0, 0xB2, 0x32);
 
-pub const PROFILE_COLORS: [u32; 10] = [
-    0x5865F2, 0xEB459E, 0x3BA55D, 0xFAA61A, 0xED4245, 0x1ABC9C, 0x9B59B6, 0xE67E22, 0x607D8B, 0xE56B2F,
-];
+pub const PROFILE_COLORS: [u32; 10] =
+    [0x5865F2, 0xEB459E, 0x3BA55D, 0xFAA61A, 0xED4245, 0x1ABC9C, 0x9B59B6, 0xE67E22, 0x607D8B, 0xE56B2F];
 
 /// Bold font family (Thonburi-Bold on macOS).
 pub fn bold() -> egui::FontFamily {

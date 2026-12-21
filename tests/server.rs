@@ -1,3 +1,4 @@
+#![allow(clippy::unused_unit)] // `expect!(.. => ())` reads better in tests
 use base64::Engine as _;
 use ferrochat::{protocol::*, server};
 use futures_util::{SinkExt, StreamExt};
@@ -40,7 +41,9 @@ async fn auth(url: &str, msg: ClientMsg) -> Result<Client, String> {
         ServerMsg::AuthError { message } => return Err(message),
         _ => unreachable!(),
     };
-    let ServerMsg::Ready { servers, .. } = until(&mut ws, |m| matches!(m, ServerMsg::Ready { .. })).await else { unreachable!() };
+    let ServerMsg::Ready { servers, .. } = until(&mut ws, |m| matches!(m, ServerMsg::Ready { .. })).await else {
+        unreachable!()
+    };
     Ok(Client { ws, me, servers })
 }
 
@@ -90,19 +93,25 @@ async fn full_feature_flow() {
 
     let mut b = register(&url, "บ็อบ").await;
     assert_eq!(b.servers[0].id, home.id, "later users auto-join Home");
-    assert!(auth(&url, ClientMsg::Register { username: "ALICE".into(), password: "whatever1".into() }).await.is_err(), "usernames are case-insensitive unique");
+    assert!(
+        auth(&url, ClientMsg::Register { username: "ALICE".into(), password: "whatever1".into() }).await.is_err(),
+        "usernames are case-insensitive unique"
+    );
     assert!(auth(&url, ClientMsg::Login { username: "alice".into(), password: "wrong-pass".into() }).await.is_err());
     assert!(auth(&url, ClientMsg::Register { username: "x y".into(), password: "secret123".into() }).await.is_err());
     assert!(auth(&url, ClientMsg::Resume { token: "nope".into() }).await.is_err());
 
     // ---------- messaging + Thai + attachment
     let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG fake image bytes");
-    send(&mut a.ws, ClientMsg::SendMessage {
-        channel_id: general,
-        content: "สวัสดีครับ @บ็อบ 🦀".into(),
-        reply_to: None,
-        attachment: Some(NewAttachment { filename: "pic.png".into(), data: png }),
-    })
+    send(
+        &mut a.ws,
+        ClientMsg::SendMessage {
+            channel_id: general,
+            content: "สวัสดีครับ @บ็อบ 🦀".into(),
+            reply_to: None,
+            attachment: Some(NewAttachment { filename: "pic.png".into(), data: png }),
+        },
+    )
     .await;
     let m1 = expect!(&mut b.ws, ServerMsg::NewMessage { message } => message);
     assert_eq!(m1.author_id, a.me.id);
@@ -113,7 +122,16 @@ async fn full_feature_flow() {
     assert_eq!(body, b"\x89PNG fake image bytes");
 
     // reply
-    send(&mut b.ws, ClientMsg::SendMessage { channel_id: general, content: "ตอบกลับ".into(), reply_to: Some(m1.id), attachment: None }).await;
+    send(
+        &mut b.ws,
+        ClientMsg::SendMessage {
+            channel_id: general,
+            content: "ตอบกลับ".into(),
+            reply_to: Some(m1.id),
+            attachment: None,
+        },
+    )
+    .await;
     let m2 = expect!(&mut a.ws, ServerMsg::NewMessage { message } if message.author_id == b.me.id => message);
     assert_eq!(m2.reply_to.as_ref().unwrap().id, m1.id);
 
@@ -130,7 +148,11 @@ async fn full_feature_flow() {
     expect!(&mut b.ws, ServerMsg::Error { .. } => ());
     send(&mut b.ws, ClientMsg::SetPinned { message_id: m1.id, pinned: true }).await;
     expect!(&mut b.ws, ServerMsg::Error { .. } => ());
-    send(&mut b.ws, ClientMsg::CreateChannel { server_id: home.id, name: "x".into(), topic: "".into(), kind: ChannelKind::Text }).await;
+    send(
+        &mut b.ws,
+        ClientMsg::CreateChannel { server_id: home.id, name: "x".into(), topic: "".into(), kind: ChannelKind::Text },
+    )
+    .await;
     expect!(&mut b.ws, ServerMsg::Error { .. } => ());
 
     // owner pins; pins list
@@ -150,7 +172,16 @@ async fn full_feature_flow() {
     send(&mut a.ws, ClientMsg::SetRole { server_id: home.id, user_id: b.me.id, role: Role::Admin }).await;
     let s = expect!(&mut b.ws, ServerMsg::ServerUpdated { server } => server);
     assert_eq!(s.members.iter().find(|m| m.user_id == b.me.id).unwrap().role, Role::Admin);
-    send(&mut b.ws, ClientMsg::CreateChannel { server_id: home.id, name: "Help Me".into(), topic: "".into(), kind: ChannelKind::Text }).await;
+    send(
+        &mut b.ws,
+        ClientMsg::CreateChannel {
+            server_id: home.id,
+            name: "Help Me".into(),
+            topic: "".into(),
+            kind: ChannelKind::Text,
+        },
+    )
+    .await;
     // (times out if the channel never appears; name is normalised to "help-me")
     expect!(&mut a.ws, ServerMsg::ServerUpdated { server } if server.channels.iter().any(|c| c.name == "help-me") => ());
     // admin can't kick the owner
@@ -184,7 +215,11 @@ async fn full_feature_flow() {
     send(&mut c.ws, ClientMsg::OpenDm { user_id: a.me.id }).await;
     let dm = expect!(&mut c.ws, ServerMsg::DmOpened { dm, focus: true } => dm);
     expect!(&mut a.ws, ServerMsg::DmOpened { .. } => ());
-    send(&mut c.ws, ClientMsg::SendMessage { channel_id: dm.channel_id, content: "psst".into(), reply_to: None, attachment: None }).await;
+    send(
+        &mut c.ws,
+        ClientMsg::SendMessage { channel_id: dm.channel_id, content: "psst".into(), reply_to: None, attachment: None },
+    )
+    .await;
     let got = expect!(&mut a.ws, ServerMsg::NewMessage { message } if message.channel_id == dm.channel_id => message);
     assert_eq!(got.channel_id, dm.channel_id);
     send(&mut b.ws, ClientMsg::FetchHistory { channel_id: dm.channel_id, before: None }).await;
@@ -196,7 +231,16 @@ async fn full_feature_flow() {
 
     // ---------- pagination
     for i in 0..60 {
-        send(&mut a.ws, ClientMsg::SendMessage { channel_id: general, content: format!("msg {i}"), reply_to: None, attachment: None }).await;
+        send(
+            &mut a.ws,
+            ClientMsg::SendMessage {
+                channel_id: general,
+                content: format!("msg {i}"),
+                reply_to: None,
+                attachment: None,
+            },
+        )
+        .await;
     }
     for _ in 0..60 {
         expect!(&mut a.ws, ServerMsg::NewMessage { .. } => ());
@@ -211,7 +255,16 @@ async fn full_feature_flow() {
     assert!(!more2);
 
     // ---------- profile & presence
-    send(&mut b.ws, ClientMsg::UpdateProfile { display_name: "Bob 🎸".into(), about: "hi".into(), custom_status: "coding".into(), color: 0x3BA55D }).await;
+    send(
+        &mut b.ws,
+        ClientMsg::UpdateProfile {
+            display_name: "Bob 🎸".into(),
+            about: "hi".into(),
+            custom_status: "coding".into(),
+            color: 0x3BA55D,
+        },
+    )
+    .await;
     let u = expect!(&mut a.ws, ServerMsg::UserUpdated { user } if user.id == b.me.id => user);
     assert_eq!(u.display_name, "Bob 🎸");
     send(&mut b.ws, ClientMsg::SetStatus { status: Status::Dnd }).await;

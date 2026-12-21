@@ -79,7 +79,8 @@ pub fn render(ui: &mut egui::Ui, content: &str, ctx: &MentionCtx, size: f32) -> 
                         for s in &segs {
                             match s {
                                 Seg::Text(t, st) => {
-                                    let mut rt = RichText::new(t).size(size).color(if st.bold { TEXT_BRIGHT } else { TEXT });
+                                    let mut rt =
+                                        RichText::new(t).size(size).color(if st.bold { TEXT_BRIGHT } else { TEXT });
                                     if st.bold {
                                         rt = rt.family(bold());
                                     }
@@ -132,6 +133,9 @@ pub fn render(ui: &mut egui::Ui, content: &str, ctx: &MentionCtx, size: f32) -> 
     clicked
 }
 
+/// A markdown marker and the style flag it toggles.
+type Toggle = (&'static [char], fn(&mut Style) -> &mut bool);
+
 fn parse_inline(s: &str) -> Vec<(String, Style)> {
     let chars: Vec<char> = s.chars().collect();
     let mut out: Vec<(String, Style)> = vec![];
@@ -158,7 +162,7 @@ fn parse_inline(s: &str) -> Vec<(String, Style)> {
                 continue;
             }
         }
-        let toggles: [(&[char], fn(&mut Style) -> &mut bool); 4] = [
+        let toggles: [Toggle; 4] = [
             (&['*', '*'], |s| &mut s.bold),
             (&['_', '_'], |s| &mut s.underline),
             (&['~', '~'], |s| &mut s.strike),
@@ -221,7 +225,8 @@ fn linkify(parts: Vec<(String, Style)>, ctx: &MentionCtx) -> Vec<Seg> {
                 }
                 out.push(Seg::Link(w));
             } else if let Some(name) = w.strip_prefix('@') {
-                let trimmed: String = name.chars().take_while(|c| !matches!(c, ',' | '!' | '?' | ':' | ';' | ')')).collect();
+                let trimmed: String =
+                    name.chars().take_while(|c| !matches!(c, ',' | '!' | '?' | ':' | ';' | ')')).collect();
                 let rest = &name[trimmed.len()..];
                 let key = trimmed.to_lowercase();
                 let hit = if key == "everyone" || key == "here" {

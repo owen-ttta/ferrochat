@@ -53,8 +53,10 @@ impl NetClient {
         let task = rt.spawn(async move {
             let mut backoff = 1u64;
             loop {
-                let mut config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
-                config.max_message_size = Some(64 << 20);
+                let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+                    max_message_size: Some(64 << 20),
+                    ..Default::default()
+                };
                 match tokio_tungstenite::connect_async_with_config(url.as_str(), Some(config), true).await {
                     Ok((ws, _)) => {
                         backoff = 1;
