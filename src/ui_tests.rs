@@ -280,12 +280,12 @@ fn ui_screenshots() {
     pump(&mut h, 2.0, |a| a.pins.as_ref().is_some_and(|p| !p.1.is_empty()));
     save(&mut h, "06_voice_pins");
 
-    // emoji picker + server menu
+    // reaction picker + server menu
     {
         let app = &mut h.state_mut().0;
         app.pins = None;
-        app.emoji_picker = Some(crate::app::EmojiTarget::Input);
-        app.emoji_pos = egui::pos2(370.0, 760.0);
+        app.emoji_picker = Some(crate::app::EmojiTarget::Reaction(ids[0]));
+        app.emoji_pos = egui::pos2(370.0, 560.0);
         app.server_menu_open = true;
     }
     pump(&mut h, 1.0, |_| false);

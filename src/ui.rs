@@ -10,10 +10,31 @@ use eframe::egui::{
 use ferrochat::protocol::*;
 use std::time::Duration;
 
-pub const EMOJIS: [&str; 40] = [
-    "😀", "😂", "🤣", "😊", "😍", "🥰", "😎", "🤔", "😅", "😭", "😢", "😡", "😱", "🥳", "😴", "🤯", "👍", "👎", "👏",
-    "🙏", "💪", "👀", "🔥", "🎉", "❤", "💔", "💯", "✅", "❌", "⭐", "🚀", "🦀", "☕", "🍕", "🍜", "🎮", "💻", "📌",
-    "😆", "🤝",
+pub const REACTION_ICONS: [Icon; 24] = [
+    Icon::ThumbsUp,
+    Icon::ThumbsDown,
+    Icon::Heart,
+    Icon::Flame,
+    Icon::Star,
+    Icon::Sparkles,
+    Icon::Smile,
+    Icon::Laugh,
+    Icon::PartyPopper,
+    Icon::Check,
+    Icon::X,
+    Icon::Rocket,
+    Icon::Zap,
+    Icon::Eye,
+    Icon::Trophy,
+    Icon::Coffee,
+    Icon::Crown,
+    Icon::Pin,
+    Icon::Bell,
+    Icon::Shield,
+    Icon::Bookmark,
+    Icon::Music,
+    Icon::Camera,
+    Icon::Lightbulb,
 ];
 
 fn ring(bg: Color32) -> AvatarOpts {
@@ -24,8 +45,8 @@ fn section_label(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(RichText::new(text.into()).size(11.5).family(bold()).color(MUTED));
 }
 
-fn icon_button(ui: &mut egui::Ui, icon: &str, tip: &str, color: Color32) -> egui::Response {
-    ui.add(egui::Button::new(RichText::new(icon).size(17.0).color(color)).frame(false)).on_hover_text(tip)
+fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str, color: Color32) -> egui::Response {
+    ui.add(egui::Button::new(icon_rt(icon, 17.0, color)).frame(false)).on_hover_text(tip)
 }
 
 fn primary_button(ui: &mut egui::Ui, text: &str, color: Color32) -> bool {
@@ -427,8 +448,8 @@ impl App {
                     ui.painter().text(
                         r.center(),
                         Align2::CENTER_CENTER,
-                        "📎 วางไฟล์เพื่ออัปโหลด",
-                        FontId::proportional(24.0),
+                        format!("{}  วางไฟล์เพื่ออัปโหลด", ic(Icon::Paperclip)),
+                        FontId::proportional(22.0),
                         TEXT_BRIGHT,
                     );
                 },
@@ -443,6 +464,7 @@ impl App {
 
     fn guild_icon(
         ui: &mut egui::Ui,
+        icon_opt: Option<Icon>,
         label: &str,
         selected: bool,
         unread: bool,
@@ -461,7 +483,11 @@ impl App {
             Stroke::new(1.0_f32, if selected || hovered { GLASS_BORDER_STRONG } else { GLASS_BORDER }),
             egui::StrokeKind::Inside,
         );
-        p.text(icon.center(), Align2::CENTER_CENTER, label, FontId::proportional(16.0), TEXT_BRIGHT);
+        if let Some(ic_val) = icon_opt {
+            p.text(icon.center(), Align2::CENTER_CENTER, ic(ic_val), FontId::new(20.0, icon_font()), TEXT_BRIGHT);
+        } else {
+            p.text(icon.center(), Align2::CENTER_CENTER, label, FontId::proportional(16.0), TEXT_BRIGHT);
+        }
         let pill_h = if selected {
             34.0
         } else if hovered {
@@ -489,7 +515,15 @@ impl App {
                 // Home / DMs
                 let dm_mentions: u32 =
                     self.dms.iter().map(|d| self.mention_counts.get(&d.channel_id).copied().unwrap_or(0)).sum();
-                let r = Self::guild_icon(ui, "💬", self.view == View::Home, false, dm_mentions, ACCENT);
+                let r = Self::guild_icon(
+                    ui,
+                    Some(Icon::MessageCircle),
+                    "",
+                    self.view == View::Home,
+                    false,
+                    dm_mentions,
+                    ACCENT,
+                );
                 if r.on_hover_text("ข้อความส่วนตัว").clicked() {
                     self.open_home();
                 }
@@ -506,8 +540,15 @@ impl App {
                     })
                     .collect();
                 for (id, name, unread, mentions) in servers {
-                    let r =
-                        Self::guild_icon(ui, &initials(&name), self.view == View::Server(id), unread, mentions, ACCENT);
+                    let r = Self::guild_icon(
+                        ui,
+                        None,
+                        &initials(&name),
+                        self.view == View::Server(id),
+                        unread,
+                        mentions,
+                        ACCENT,
+                    );
                     if r.on_hover_text(&name).clicked() {
                         self.open_server(id);
                     }
@@ -527,8 +568,8 @@ impl App {
                 ui.painter().text(
                     icon.center(),
                     Align2::CENTER_CENTER,
-                    "+",
-                    FontId::proportional(26.0),
+                    ic(Icon::Plus),
+                    FontId::new(22.0, icon_font()),
                     if hov { Color32::WHITE } else { GREEN },
                 );
                 if resp.on_hover_text("เพิ่มเซิร์ฟเวอร์").clicked() {
@@ -580,12 +621,12 @@ impl App {
             TEXT_BRIGHT,
         );
         if clickable {
-            let arrow = if self.server_menu_open { "×" } else { "⌄" };
+            let arrow = if self.server_menu_open { Icon::X } else { Icon::ChevronDown };
             ui.painter().text(
                 pos2(rect.right() - 18.0, rect.center().y),
                 Align2::CENTER_CENTER,
-                arrow,
-                FontId::proportional(16.0),
+                ic(arrow),
+                FontId::new(16.0, icon_font()),
                 TEXT,
             );
         }
@@ -629,14 +670,14 @@ impl App {
             ui.add_space(8.0);
             let (row, resp) = Self::row_bg(ui, 40.0, self.current_channel.is_none());
             ui.painter().text(
-                pos2(row.left() + 12.0, row.center().y),
+                pos2(row.left() + 14.0, row.center().y),
                 Align2::LEFT_CENTER,
-                "👥",
-                FontId::proportional(18.0),
+                ic(Icon::Users),
+                FontId::new(17.0, icon_font()),
                 TEXT,
             );
             ui.painter().text(
-                pos2(row.left() + 44.0, row.center().y),
+                pos2(row.left() + 42.0, row.center().y),
                 Align2::LEFT_CENTER,
                 "ผู้คน",
                 FontId::proportional(15.0),
@@ -652,7 +693,7 @@ impl App {
                 section_label(ui, "ข้อความส่วนตัว");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(12.0);
-                    if icon_button(ui, "+", "สร้างแชทใหม่", MUTED).clicked() {
+                    if icon_button(ui, Icon::Plus, "สร้างแชทใหม่", MUTED).clicked() {
                         self.modal = Some(Modal::NewDm { filter: String::new() });
                     }
                 });
@@ -712,24 +753,24 @@ impl App {
         if self.server_menu_open {
             glass_float_frame(12, Margin::same(6)).outer_margin(Margin::same(8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                let item = |ui: &mut egui::Ui, text: &str, color: Color32| {
+                let item = |ui: &mut egui::Ui, icon: Icon, text: &str, color: Color32| {
                     ui.add_sized(
                         [ui.available_width(), 32.0],
-                        egui::Button::new(RichText::new(text).color(color)).frame(false),
+                        egui::Button::new(RichText::new(format!("{}  {text}", ic(icon))).color(color)).frame(false),
                     )
                     .clicked()
                 };
-                if item(ui, "👋  ชวนเพื่อน", LINK) {
+                if item(ui, Icon::UserPlus, "ชวนเพื่อน", LINK) {
                     self.modal = Some(Modal::Invite { server_id: sid, code: None });
                     self.send(ClientMsg::CreateInvite { server_id: sid });
                     self.server_menu_open = false;
                 }
                 if role >= Role::Admin {
-                    if item(ui, "⚙  ตั้งค่าเซิร์ฟเวอร์", TEXT) {
+                    if item(ui, Icon::Settings, "ตั้งค่าเซิร์ฟเวอร์", TEXT) {
                         self.modal = Some(Modal::ServerSettings { server_id: sid, name: server.name.clone() });
                         self.server_menu_open = false;
                     }
-                    if item(ui, "＃  สร้างห้อง", TEXT) {
+                    if item(ui, Icon::Hash, "สร้างห้อง", TEXT) {
                         self.modal = Some(Modal::CreateChannel {
                             server_id: sid,
                             name: String::new(),
@@ -740,7 +781,7 @@ impl App {
                     }
                 }
                 if role == Role::Owner {
-                    if item(ui, "🗑  ลบเซิร์ฟเวอร์", RED) {
+                    if item(ui, Icon::Trash2, "ลบเซิร์ฟเวอร์", RED) {
                         self.modal = Some(Modal::Confirm {
                             title: format!("ลบเซิร์ฟเวอร์ '{}'", server.name),
                             body: "ลบเซิร์ฟเวอร์นี้ถาวร ข้อความทั้งหมดจะหายไป และไม่สามารถกู้คืนได้".into(),
@@ -748,7 +789,7 @@ impl App {
                         });
                         self.server_menu_open = false;
                     }
-                } else if item(ui, "🚪  ออกจากเซิร์ฟเวอร์", RED) {
+                } else if item(ui, Icon::LogOut, "ออกจากเซิร์ฟเวอร์", RED) {
                     self.modal = Some(Modal::Confirm {
                         title: format!("ออกจากเซิร์ฟเวอร์ '{}'", server.name),
                         body: "คุณจะออกจากเซิร์ฟเวอร์นี้ (สามารถกลับเข้ามาได้ด้วยโค้ดเชิญ)".into(),
@@ -775,7 +816,7 @@ impl App {
                     if role >= Role::Admin {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add_space(12.0);
-                            if icon_button(ui, "+", "สร้างห้อง", MUTED).clicked() {
+                            if icon_button(ui, Icon::Plus, "สร้างห้อง", MUTED).clicked() {
                                 self.modal = Some(Modal::CreateChannel {
                                     server_id: sid,
                                     name: String::new(),
@@ -793,12 +834,12 @@ impl App {
                     let unread = self.unread.contains(&ch.id);
                     let (row, resp) = Self::row_bg(ui, 36.0, selected);
                     let p = ui.painter();
-                    let icon = if kind == ChannelKind::Text { "#" } else { "🔊" };
+                    let icon = if kind == ChannelKind::Text { Icon::Hash } else { Icon::Volume2 };
                     p.text(
                         pos2(row.left() + 12.0, row.center().y),
                         Align2::LEFT_CENTER,
-                        icon,
-                        FontId::proportional(if kind == ChannelKind::Text { 19.0 } else { 15.0 }),
+                        ic(icon),
+                        FontId::new(15.5, icon_font()),
                         MUTED,
                     );
                     let col = if selected || unread { TEXT_BRIGHT } else { MUTED };
@@ -825,7 +866,7 @@ impl App {
                     if role >= Role::Admin {
                         let ch2 = ch.clone();
                         resp.context_menu(|ui| {
-                            if ui.button("✏  แก้ไขห้อง").clicked() {
+                            if ui.button(format!("{}  แก้ไขห้อง", ic(Icon::Pencil))).clicked() {
                                 self.modal = Some(Modal::EditChannel {
                                     channel_id: ch2.id,
                                     name: ch2.name.clone(),
@@ -833,7 +874,8 @@ impl App {
                                 });
                                 ui.close();
                             }
-                            if ui.button(RichText::new("🗑  ลบห้อง").color(RED)).clicked() {
+                            if ui.button(RichText::new(format!("{}  ลบห้อง", ic(Icon::Trash2))).color(RED)).clicked()
+                            {
                                 self.modal = Some(Modal::Confirm {
                                     title: format!("ลบห้อง '{}'", ch2.name),
                                     body: "ลบห้องนี้และข้อความทั้งหมดถาวร?".into(),
@@ -869,8 +911,8 @@ impl App {
                                 ui.painter().text(
                                     pos2(x, r.center().y),
                                     Align2::CENTER_CENTER,
-                                    "🎧",
-                                    FontId::proportional(12.0),
+                                    ic(Icon::HeadphoneOff),
+                                    FontId::new(13.0, icon_font()),
                                     RED,
                                 );
                                 x -= 18.0;
@@ -879,8 +921,8 @@ impl App {
                                 ui.painter().text(
                                     pos2(x, r.center().y),
                                     Align2::CENTER_CENTER,
-                                    "🔇",
-                                    FontId::proportional(12.0),
+                                    ic(Icon::MicOff),
+                                    FontId::new(13.0, icon_font()),
                                     RED,
                                 );
                             }
@@ -906,7 +948,11 @@ impl App {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 let level = self.voice.as_ref().map(|v| v.ctl.level()).unwrap_or(0.0);
-                ui.label(RichText::new("● เชื่อมต่อห้องเสียงแล้ว").color(GREEN).family(bold()).size(13.0));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.label(icon_rt(Icon::Volume2, 13.0, GREEN));
+                    ui.label(RichText::new("เชื่อมต่อห้องเสียงแล้ว").color(GREEN).family(bold()).size(13.0));
+                });
                 ui.label(RichText::new(format!("{cname} / {sname}")).color(MUTED).size(12.0));
                 // tiny mic meter
                 let (r, _) = ui.allocate_exact_size(vec2(120.0, 3.0), Sense::hover());
@@ -919,7 +965,7 @@ impl App {
                 );
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icon_button(ui, "📞", "วางสาย", RED).clicked() {
+                if icon_button(ui, Icon::PhoneOff, "วางสาย", RED).clicked() {
                     self.leave_voice();
                 }
             });
@@ -958,7 +1004,7 @@ impl App {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if icon_button(ui, "⚙", "ตั้งค่าผู้ใช้", TEXT).clicked() {
+                if icon_button(ui, Icon::Settings, "ตั้งค่าผู้ใช้", TEXT).clicked() {
                     self.modal = Some(Modal::Settings {
                         tab: SettingsTab::Profile,
                         display_name: me.display_name.clone(),
@@ -973,7 +1019,7 @@ impl App {
                 }
                 if icon_button(
                     ui,
-                    "🎧",
+                    if self.deafened { Icon::HeadphoneOff } else { Icon::Headphones },
                     if self.deafened {
                         "เปิดเสียงลำโพง"
                     } else {
@@ -986,7 +1032,7 @@ impl App {
                     self.deafened = !self.deafened;
                     self.apply_voice_flags();
                 }
-                let mic = if self.muted || self.deafened { "🔇" } else { "🎤" };
+                let mic = if self.muted || self.deafened { Icon::MicOff } else { Icon::Mic };
                 if icon_button(
                     ui,
                     mic,
@@ -1041,8 +1087,8 @@ impl App {
                 // search
                 let r = ui.add(
                     TextEdit::singleline(&mut self.search_query)
-                        .desired_width(170.0)
-                        .hint_text("🔍 ค้นหาข้อความ")
+                        .desired_width(175.0)
+                        .hint_text(format!("{}  ค้นหาข้อความ", ic(Icon::Search)))
                         .margin(vec2(8.0, 5.0)),
                 );
                 if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !self.search_query.trim().is_empty() {
@@ -1055,7 +1101,7 @@ impl App {
                 }
                 if icon_button(
                     ui,
-                    "👥",
+                    Icon::Users,
                     if dm_partner.is_some() {
                         "ซ่อน/แสดงโปรไฟล์"
                     } else {
@@ -1067,7 +1113,7 @@ impl App {
                 {
                     self.show_members = !self.show_members;
                 }
-                if icon_button(ui, "📌", "ข้อความที่ปักหมุด", if self.pins.is_some() { TEXT_BRIGHT } else { MUTED })
+                if icon_button(ui, Icon::Pin, "ข้อความที่ปักหมุด", if self.pins.is_some() { TEXT_BRIGHT } else { MUTED })
                     .clicked()
                 {
                     if self.pins.is_some() {
@@ -1078,7 +1124,11 @@ impl App {
                     }
                 }
                 if !self.connected {
-                    ui.label(RichText::new("● กำลังเชื่อมต่อใหม่…").color(RED));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        ui.label(icon_rt(Icon::WifiOff, 14.0, RED));
+                        ui.label(RichText::new("กำลังเชื่อมต่อใหม่…").color(RED));
+                    });
                 }
             });
         });
@@ -1138,7 +1188,8 @@ impl App {
                 ui.vertical_centered(|ui| {
                     if loading_older {
                         ui.spinner();
-                    } else if ui.button("⬆  โหลดข้อความเก่ากว่า").clicked() {
+                    } else if ui.button(format!("{}  โหลดข้อความเก่ากว่า", ic(Icon::ArrowUp))).clicked()
+                    {
                         load_older = true;
                     }
                 });
@@ -1215,7 +1266,7 @@ impl App {
                 if let Some(rp) = &m.reply_to {
                     ui.horizontal(|ui| {
                         ui.add_space(36.0);
-                        ui.label(RichText::new("╭─").color(MUTED));
+                        ui.label(icon_rt(Icon::Reply, 13.0, MUTED));
                         avatar(
                             ui,
                             &self.user_name(rp.author_id),
@@ -1232,7 +1283,7 @@ impl App {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(if snippet.is_empty() {
-                                    "📎 ไฟล์แนบ".into()
+                                    format!("{}  ไฟล์แนบ", ic(Icon::Paperclip))
                                 } else {
                                     snippet
                                 })
@@ -1293,7 +1344,7 @@ impl App {
                                 if let Some(sid) = server_id {
                                     match self.role_in(sid, m.author_id) {
                                         Some(Role::Owner) => {
-                                            ui.label(RichText::new("👑").size(12.0).color(YELLOW))
+                                            ui.label(icon_rt(Icon::Crown, 13.0, YELLOW))
                                                 .on_hover_text("เจ้าของเซิร์ฟเวอร์");
                                         }
                                         Some(Role::Admin) => {
@@ -1310,7 +1361,7 @@ impl App {
                                 }
                                 ui.label(RichText::new(format_time(m.timestamp)).size(11.5).color(MUTED));
                                 if m.pinned {
-                                    ui.label(RichText::new("📌").size(11.0)).on_hover_text("ปักหมุดแล้ว");
+                                    ui.label(icon_rt(Icon::Pin, 12.0, MUTED)).on_hover_text("ปักหมุดแล้ว");
                                 }
                             });
                         }
@@ -1356,7 +1407,7 @@ impl App {
                                     }
                                 }
                                 let r = ui.add(
-                                    egui::Button::new(RichText::new("☺+").size(13.0).color(MUTED))
+                                    egui::Button::new(icon_rt(Icon::SmilePlus, 14.0, MUTED))
                                         .fill(BG_INPUT)
                                         .stroke(Stroke::new(1.0_f32, GLASS_BORDER))
                                         .corner_radius(10),
@@ -1400,16 +1451,20 @@ impl App {
                         Pin,
                         Delete,
                     }
-                    let mut buttons: Vec<(&str, &str, MsgAct)> =
-                        vec![("☺", "เพิ่มรีแอคชัน", MsgAct::React), ("↩", "ตอบกลับ", MsgAct::Reply)];
+                    let mut buttons: Vec<(Icon, &str, MsgAct)> =
+                        vec![(Icon::SmilePlus, "เพิ่มรีแอคชัน", MsgAct::React), (Icon::Reply, "ตอบกลับ", MsgAct::Reply)];
                     if is_mine {
-                        buttons.push(("✏", "แก้ไข", MsgAct::Edit));
+                        buttons.push((Icon::Pencil, "แก้ไข", MsgAct::Edit));
                     }
                     if can_mod {
-                        buttons.push(("📌", if m.pinned { "ถอดหมุด" } else { "ปักหมุด" }, MsgAct::Pin));
+                        buttons.push((
+                            if m.pinned { Icon::PinOff } else { Icon::Pin },
+                            if m.pinned { "ถอดหมุด" } else { "ปักหมุด" },
+                            MsgAct::Pin,
+                        ));
                     }
                     if is_mine || (can_mod && !is_dm) {
-                        buttons.push(("🗑", "ลบ", MsgAct::Delete));
+                        buttons.push((Icon::Trash2, "ลบ", MsgAct::Delete));
                     }
                     let w = 34.0 * buttons.len() as f32 + 8.0;
                     let bar = Rect::from_min_size(pos2(full.right() - w - 16.0, full.top() - 14.0), vec2(w, 32.0));
@@ -1430,7 +1485,13 @@ impl App {
                             ui.painter().rect_filled(br, 6.0, BG_SELECTED);
                         }
                         let col = if *act == MsgAct::Delete { RED } else { TEXT };
-                        ui.painter().text(br.center(), Align2::CENTER_CENTER, *icon, FontId::proportional(16.0), col);
+                        ui.painter().text(
+                            br.center(),
+                            Align2::CENTER_CENTER,
+                            ic(*icon),
+                            FontId::new(15.5, icon_font()),
+                            col,
+                        );
                         let resp = resp.on_hover_text(*tip);
                         if resp.clicked() {
                             match act {
@@ -1492,13 +1553,13 @@ impl App {
             glass_frame(BG_SIDEBAR, 12, Margin::same(10)).show(ui, |ui| {
                 ui.set_max_width(400.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("📄").size(28.0));
+                    ui.label(icon_rt(Icon::FileText, 24.0, LINK));
                     ui.vertical(|ui| {
                         ui.hyperlink_to(RichText::new(&a.filename).color(LINK).size(15.0), &url);
                         ui.label(RichText::new(human_size(a.size)).color(MUTED).size(12.0));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon_button(ui, "⬇", "ดาวน์โหลด", TEXT).clicked() {
+                        if icon_button(ui, Icon::Download, "ดาวน์โหลด", TEXT).clicked() {
                             ui.ctx().open_url(egui::OpenUrl::new_tab(url.clone()));
                         }
                     });
@@ -1561,7 +1622,8 @@ impl App {
                     ui.label(RichText::new("กำลังตอบกลับ").color(MUTED).size(13.0));
                     ui.label(RichText::new(self.user_name(r.author_id)).family(bold()).color(TEXT_BRIGHT).size(13.0));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon_button(ui, "×", "ยกเลิกการตอบกลับ", MUTED).clicked() {
+                        if icon_button(ui, Icon::X, "ยกเลิกการตอบกลับ", MUTED).clicked()
+                        {
                             self.reply_to = None;
                         }
                     });
@@ -1574,11 +1636,11 @@ impl App {
             glass_frame(BG_SIDEBAR, 12, Margin::symmetric(12, 8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("📎").size(20.0));
+                    ui.label(icon_rt(Icon::Paperclip, 18.0, LINK));
                     ui.label(RichText::new(&name).color(TEXT_BRIGHT));
                     ui.label(RichText::new(human_size(size as i64)).color(MUTED).size(12.0));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon_button(ui, "×", "นำไฟล์แนบออก", RED).clicked() {
+                        if icon_button(ui, Icon::X, "นำไฟล์แนบออก", RED).clicked() {
                             self.pending_file = None;
                         }
                     });
@@ -1587,6 +1649,7 @@ impl App {
             ui.add_space(4.0);
         }
 
+        let mut click_send = false;
         Frame::new()
             .fill(BG_SIDEBAR)
             .corner_radius(14)
@@ -1595,7 +1658,7 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if ui
-                        .add(egui::Button::new(RichText::new("⊕").size(22.0).color(TEXT)).frame(false))
+                        .add(egui::Button::new(icon_rt(Icon::CirclePlus, 20.0, TEXT)).frame(false))
                         .on_hover_text("อัปโหลดไฟล์")
                         .clicked()
                     {
@@ -1604,8 +1667,6 @@ impl App {
                             self.attach_path(&path);
                         }
                     }
-                    let emoji_r =
-                        ui.add(egui::Button::new(RichText::new("😀").size(20.0)).frame(false)).on_hover_text("อีโมจิ");
                     let before = self.input.clone();
                     let hint = if self.pending_file.is_some() {
                         "เพิ่มข้อความประกอบ (ไม่บังคับ)".to_string()
@@ -1617,14 +1678,19 @@ impl App {
                             .id(input_id)
                             .frame(Frame::NONE)
                             .desired_rows(1)
-                            .desired_width(f32::INFINITY)
+                            .desired_width((ui.available_width() - 34.0).max(80.0))
                             .font(FontId::proportional(15.5))
                             .hint_text(hint),
                     );
-                    if emoji_r.clicked() {
-                        self.emoji_picker =
-                            if self.emoji_picker == Some(EmojiTarget::Input) { None } else { Some(EmojiTarget::Input) };
-                        self.emoji_pos = emoji_r.rect.left_top();
+                    if icon_button(
+                        ui,
+                        Icon::SendHorizontal,
+                        "ส่งข้อความ",
+                        if self.input.trim().is_empty() && self.pending_file.is_none() { MUTED } else { ACCENT },
+                    )
+                    .clicked()
+                    {
+                        click_send = true;
                     }
                     if std::mem::take(&mut self.focus_input)
                         || (self.editing.is_none() && self.modal.is_none() && !ui.memory(|m| m.focused().is_some()))
@@ -1641,7 +1707,7 @@ impl App {
                 });
             });
 
-        if send_now {
+        if send_now || click_send {
             self.send_current();
         }
 
@@ -1711,7 +1777,13 @@ impl App {
             if offline { MUTED } else { rgb(color) },
         );
         if crown {
-            p.text(pos2(g.right() + 6.0, y), Align2::LEFT_CENTER, "👑", FontId::proportional(12.0), YELLOW);
+            p.text(
+                pos2(g.right() + 6.0, y),
+                Align2::LEFT_CENTER,
+                ic(Icon::Crown),
+                FontId::new(13.0, icon_font()),
+                YELLOW,
+            );
         }
         if !cs.is_empty() && !offline {
             p.text(
@@ -1797,7 +1869,11 @@ impl App {
             ui.label(RichText::new(&u.username).color(TEXT));
             if !u.custom_status.is_empty() {
                 ui.add_space(4.0);
-                ui.label(RichText::new(format!("💬 {}", u.custom_status)).color(TEXT));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.label(icon_rt(Icon::MessageCircle, 13.0, MUTED));
+                    ui.label(RichText::new(&u.custom_status).color(TEXT));
+                });
             }
             ui.add_space(6.0);
             ui.separator();
@@ -1820,10 +1896,14 @@ impl App {
                 && ui
                     .add_sized(
                         [ui.available_width(), 34.0],
-                        egui::Button::new(RichText::new("💬  ส่งข้อความ").color(Color32::WHITE).family(bold()))
-                            .fill(ACCENT)
-                            .stroke(Stroke::new(1.0_f32, GLASS_BORDER_STRONG))
-                            .corner_radius(10),
+                        egui::Button::new(
+                            RichText::new(format!("{}  ส่งข้อความ", ic(Icon::MessageCircle)))
+                                .color(Color32::WHITE)
+                                .family(bold()),
+                        )
+                        .fill(ACCENT)
+                        .stroke(Stroke::new(1.0_f32, GLASS_BORDER_STRONG))
+                        .corner_radius(10),
                     )
                     .clicked()
             {
@@ -1840,9 +1920,9 @@ impl App {
                             let promote = their == Some(Role::Member);
                             if ui
                                 .button(if promote {
-                                    "⬆ ตั้งเป็นผู้ดูแล"
+                                    format!("{} ตั้งเป็นผู้ดูแล", ic(Icon::ArrowUp))
                                 } else {
-                                    "⬇ ถอดผู้ดูแล"
+                                    format!("{} ถอดผู้ดูแล", ic(Icon::ArrowDown))
                                 })
                                 .clicked()
                             {
@@ -1886,7 +1966,7 @@ impl App {
                     .color(TEXT_BRIGHT),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icon_button(ui, "×", "ปิดการค้นหา", MUTED).clicked() {
+                if icon_button(ui, Icon::X, "ปิดการค้นหา", MUTED).clicked() {
                     self.search_results = None;
                 }
             });
@@ -1933,7 +2013,8 @@ impl App {
         users.sort_by_key(|u| (self.status_of(u.id) == Status::Offline, self.user_name(u.id).to_lowercase()));
         let online = users.iter().filter(|u| self.status_of(u.id) != Status::Offline).count();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("👥 ผู้คน").size(18.0).family(bold()).color(TEXT_BRIGHT));
+            ui.label(icon_rt(Icon::Users, 18.0, TEXT_BRIGHT));
+            ui.label(RichText::new("ผู้คน").size(18.0).family(bold()).color(TEXT_BRIGHT));
             ui.separator();
             ui.label(RichText::new(format!("ออนไลน์ — {online}   ·   ทั้งหมด — {}", users.len())).color(MUTED));
         });
@@ -1979,7 +2060,13 @@ impl App {
                 let br = ui.interact(btn, Id::unique(("dmbtn", u.id)), Sense::click());
                 ui.painter().circle_filled(btn.center(), 18.0, if br.hovered() { BG_SELECTED } else { BG_INPUT });
                 ui.painter().circle_stroke(btn.center(), 18.0, Stroke::new(1.0_f32, GLASS_BORDER));
-                ui.painter().text(btn.center(), Align2::CENTER_CENTER, "💬", FontId::proportional(16.0), TEXT);
+                ui.painter().text(
+                    btn.center(),
+                    Align2::CENTER_CENTER,
+                    ic(Icon::MessageCircle),
+                    FontId::new(16.0, icon_font()),
+                    TEXT,
+                );
                 if br.on_hover_text("ส่งข้อความ").clicked() || resp.double_clicked() {
                     self.send(ClientMsg::OpenDm { user_id: u.id });
                 } else if resp.clicked() {
@@ -2031,41 +2118,29 @@ impl App {
                 .show(ctx, |ui| {
                     glass_float_frame(14, Margin::same(10)).show(ui, |ui| {
                         ui.set_width(310.0);
-                        section_label(
-                            ui,
-                            if matches!(target, EmojiTarget::Reaction(_)) {
-                                "เพิ่มรีแอคชัน"
-                            } else {
-                                "อีโมจิ"
-                            },
-                        );
-                        egui::Grid::new("emoji_grid").spacing(vec2(2.0, 2.0)).show(ui, |ui| {
-                            for (i, e) in EMOJIS.iter().enumerate() {
+                        section_label(ui, "เพิ่มรีแอคชัน");
+                        egui::Grid::new("emoji_grid").spacing(vec2(4.0, 4.0)).show(ui, |ui| {
+                            for (i, icon) in REACTION_ICONS.iter().enumerate() {
                                 if ui
                                     .add(
-                                        egui::Button::new(RichText::new(*e).size(22.0))
+                                        egui::Button::new(icon_rt(*icon, 20.0, TEXT))
                                             .frame(false)
                                             .min_size(vec2(34.0, 34.0)),
                                     )
                                     .clicked()
                                 {
-                                    chosen = Some(*e);
+                                    chosen = Some(*icon);
                                 }
-                                if i % 8 == 7 {
+                                if i % 6 == 5 {
                                     ui.end_row();
                                 }
                             }
                         });
                     });
                 });
-            if let Some(e) = chosen {
-                match target {
-                    EmojiTarget::Input => {
-                        self.input.push_str(e);
-                        self.focus_input = true;
-                    }
-                    EmojiTarget::Reaction(id) => self.send(ClientMsg::React { message_id: id, emoji: e.to_string() }),
-                }
+            if let Some(icon) = chosen {
+                let EmojiTarget::Reaction(id) = target;
+                self.send(ClientMsg::React { message_id: id, emoji: ic(icon) });
                 self.emoji_picker = None;
             } else if ctx.input(|i| i.key_pressed(Key::Escape))
                 || (ctx.input(|i| i.pointer.any_pressed()) && !resp.response.contains_pointer())
@@ -2134,9 +2209,10 @@ impl App {
                         glass_float_frame(16, Margin::same(12)).show(ui, |ui| {
                             ui.set_width(420.0);
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("📌 ข้อความที่ปักหมุด").family(bold()).size(16.0).color(TEXT_BRIGHT));
+                                ui.label(icon_rt(Icon::Pin, 16.0, TEXT_BRIGHT));
+                                ui.label(RichText::new("ข้อความที่ปักหมุด").family(bold()).size(16.0).color(TEXT_BRIGHT));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if icon_button(ui, "×", "ปิด", MUTED).clicked() {
+                                    if icon_button(ui, Icon::X, "ปิด", MUTED).clicked() {
                                         self.pins = None;
                                     }
                                 });
@@ -2165,7 +2241,8 @@ impl App {
                                             ui.label(RichText::new(format_time(m.timestamp)).size(11.0).color(MUTED));
                                             if can_mod {
                                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                    if icon_button(ui, "×", "ถอดหมุด", MUTED).clicked() {
+                                                    if icon_button(ui, Icon::X, "ถอดหมุด", MUTED).clicked()
+                                                    {
                                                         unpin = Some(m.id);
                                                     }
                                                 });
@@ -2173,7 +2250,10 @@ impl App {
                                         });
                                         markdown::render(ui, &m.content, &mctx, 14.5);
                                         if let Some(a) = &m.attachment {
-                                            ui.label(RichText::new(format!("📎 {}", a.filename)).color(LINK));
+                                            ui.label(
+                                                RichText::new(format!("{}  {}", ic(Icon::Paperclip), a.filename))
+                                                    .color(LINK),
+                                            );
                                         }
                                     });
                                     ui.add_space(6.0);
@@ -2232,13 +2312,14 @@ impl App {
                 keep = modal_ok(ctx, "เพิ่มเซิร์ฟเวอร์", 420.0, |ui| {
                     ui.label(RichText::new("เซิร์ฟเวอร์คือพื้นที่รวมเพื่อน ๆ — สร้างของคุณเอง หรือเข้าร่วมด้วยโค้ดเชิญ").color(MUTED));
                     ui.add_space(12.0);
-                    if primary_button(ui, "🏠  สร้างเซิร์ฟเวอร์เอง", ACCENT) {
+                    if primary_button(ui, &format!("{}  สร้างเซิร์ฟเวอร์เอง", ic(Icon::House)), ACCENT)
+                    {
                         next = Some(Modal::CreateServer {
                             name: format!("เซิร์ฟเวอร์ของ {}", self.user_name(self.my_id())),
                         });
                     }
                     ui.add_space(8.0);
-                    if primary_button(ui, "🔗  เข้าร่วมเซิร์ฟเวอร์", BG_SELECTED)
+                    if primary_button(ui, &format!("{}  เข้าร่วมเซิร์ฟเวอร์", ic(Icon::Link)), BG_SELECTED)
                     {
                         next = Some(Modal::JoinServer { code: String::new() });
                     }
@@ -2275,8 +2356,8 @@ impl App {
                 keep = modal_ok(ctx, "สร้างห้อง", 440.0, |ui| {
                     field_label(ui, "ประเภทห้อง");
                     ui.horizontal(|ui| {
-                        ui.selectable_value(kind, ChannelKind::Text, "#  ข้อความ");
-                        ui.selectable_value(kind, ChannelKind::Voice, "🔊  เสียง");
+                        ui.selectable_value(kind, ChannelKind::Text, format!("{}  ข้อความ", ic(Icon::Hash)));
+                        ui.selectable_value(kind, ChannelKind::Voice, format!("{}  เสียง", ic(Icon::Volume2)));
                     });
                     ui.add_space(8.0);
                     field_label(ui, "ชื่อห้อง");

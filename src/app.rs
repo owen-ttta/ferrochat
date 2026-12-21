@@ -39,7 +39,6 @@ pub struct ChannelMsgs {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum EmojiTarget {
-    Input,
     Reaction(i64),
 }
 
@@ -901,7 +900,7 @@ impl App {
                     format!("{} ({})", self.user_name(message.author_id), self.channel_title(ch))
                 };
                 let body = if message.content.is_empty() {
-                    message.attachment.as_ref().map(|a| format!("📎 {}", a.filename)).unwrap_or_default()
+                    message.attachment.as_ref().map(|a| format!("ไฟล์แนบ: {}", a.filename)).unwrap_or_default()
                 } else {
                     message.content.clone()
                 };

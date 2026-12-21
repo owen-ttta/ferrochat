@@ -52,6 +52,13 @@ fn setup_fonts(ctx: &egui::Context) {
         fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "thai".into());
         fonts.families.entry(FontFamily::Monospace).or_default().push("thai".into());
     }
+    // Lucide vector icon font (used across all UI controls, zero emoji)
+    let lucide = FontData::from_static(lucide_icons::LUCIDE_FONT_BYTES)
+        .tweak(egui::FontTweak { y_offset_factor: 0.08, ..Default::default() });
+    fonts.font_data.insert("lucide".into(), std::sync::Arc::new(lucide));
+    fonts.families.insert(FontFamily::Name("lucide".into()), vec!["lucide".into()]);
+    fonts.families.entry(FontFamily::Proportional).or_default().push("lucide".into());
+
     // "bold" family: bold face first, then everything Proportional has (always defined)
     bold_list.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
     fonts.families.insert(FontFamily::Name("bold".into()), bold_list);

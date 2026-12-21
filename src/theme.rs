@@ -1,5 +1,6 @@
 use eframe::egui::{self, vec2, Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, Sense, Shadow, Stroke};
 use ferrochat::protocol::Status;
+pub use lucide_icons::Icon;
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     Color32::from_rgba_premultiplied(
@@ -90,6 +91,21 @@ pub fn glass_float_frame(radius: u8, margin: Margin) -> Frame {
 /// Bold font family (Thonburi-Bold on macOS).
 pub fn bold() -> egui::FontFamily {
     egui::FontFamily::Name("bold".into())
+}
+
+/// Lucide vector icon font family.
+pub fn icon_font() -> egui::FontFamily {
+    egui::FontFamily::Name("lucide".into())
+}
+
+/// Render a Lucide icon as RichText with explicit size and color.
+pub fn icon_rt(icon: Icon, size: f32, color: Color32) -> egui::RichText {
+    egui::RichText::new(icon.unicode().to_string()).font(FontId::new(size, icon_font())).color(color)
+}
+
+/// Format a Lucide icon inline (rendered via fallback font).
+pub fn ic(icon: Icon) -> String {
+    icon.unicode().to_string()
 }
 
 pub fn rgb(c: u32) -> Color32 {
