@@ -133,7 +133,7 @@ fn ui_screenshots() {
             &mut owner,
             ClientMsg::SendMessage {
                 channel_id: general,
-                content: "สวัสดีทุกคน! ยินดีต้อนรับสู่ **FerroChat** 🎉".into(),
+                content: "สวัสดีทุกคน! ยินดีต้อนรับสู่ **Kora** 🎉".into(),
                 reply_to: None,
                 attachment: None,
             },

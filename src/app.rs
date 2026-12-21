@@ -1008,6 +1008,6 @@ fn db_now() -> i64 {
 /// macOS notification banner (best effort).
 pub fn notify(title: &str, body: &str) {
     let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"").chars().take(200).collect::<String>();
-    let script = format!("display notification \"{}\" with title \"FerroChat\" subtitle \"{}\"", esc(body), esc(title));
+    let script = format!("display notification \"{}\" with title \"Kora\" subtitle \"{}\"", esc(body), esc(title));
     let _ = std::process::Command::new("osascript").arg("-e").arg(script).spawn();
 }

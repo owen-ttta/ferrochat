@@ -98,14 +98,14 @@ fn setup_style(ctx: &egui::Context) {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("FerroChat")
+            .with_title("Kora")
             .with_inner_size([1320.0, 820.0])
             .with_min_inner_size([960.0, 600.0])
             .with_drag_and_drop(true),
         ..Default::default()
     };
     eframe::run_native(
-        "FerroChat",
+        "Kora",
         options,
         Box::new(|cc| {
             setup_fonts(&cc.egui_ctx);

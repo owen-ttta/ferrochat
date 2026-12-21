@@ -131,8 +131,8 @@ impl App {
                     ui.set_width(card_w - 64.0);
                     ui.vertical_centered(|ui| {
                         let (title, sub) = match self.auth_mode {
-                            AuthMode::Login => ("ยินดีต้อนรับกลับมา!", "FerroChat"),
-                            AuthMode::Register => ("สร้างบัญชีใหม่", "FerroChat"),
+                            AuthMode::Login => ("ยินดีต้อนรับกลับมา!", "Kora"),
+                            AuthMode::Register => ("สร้างบัญชีใหม่", "Kora"),
                             AuthMode::ForgotRequest => ("ลืมรหัสผ่าน", "กรอกชื่อผู้ใช้หรืออีเมลเพื่อรับรหัส OTP 6 หลัก"),
                             AuthMode::ForgotReset => ("ตั้งรหัสผ่านใหม่", "กรอกรหัส OTP ที่ได้รับทางอีเมล"),
                         };

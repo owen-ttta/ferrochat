@@ -1,12 +1,12 @@
 #!/bin/bash
-# Build FerroChat and install it to /Applications (+ CLI server into ~/.cargo/bin)
+# Build Kora and install it to /Applications (+ CLI server into ~/.cargo/bin)
 set -euo pipefail
 cd "$(dirname "$0")"
 source "$HOME/.cargo/env"
 cargo build --release
 
 WORK=target/bundle
-APP="$WORK/FerroChat.app"
+APP="$WORK/Kora.app"
 rm -rf "$WORK"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp packaging/Info.plist "$APP/Contents/Info.plist"
 cp target/release/ferrochat "$APP/Contents/MacOS/ferrochat"
@@ -21,7 +21,7 @@ done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 codesign --force --deep --sign - "$APP"
-rm -rf /Applications/FerroChat.app
+rm -rf /Applications/FerroChat.app /Applications/Kora.app
 cp -R "$APP" /Applications/
 cargo install --path . --bin ferrochat-server --quiet
-echo "Installed: /Applications/FerroChat.app and $(which ferrochat-server)"
+echo "Installed: /Applications/Kora.app and $(which ferrochat-server)"

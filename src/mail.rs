@@ -63,7 +63,7 @@ pub async fn send_reset_otp(to_email: &str, username: &str, code: &str) -> Resul
     let to = to_email.parse().map_err(|_| "Invalid email address".to_string())?;
     let body = format!(
         "สวัสดี {username},\n\n\
-         รหัส OTP สำหรับตั้งรหัสผ่านใหม่ของบัญชี FerroChat คือ:\n\n\
+         รหัส OTP สำหรับตั้งรหัสผ่านใหม่ของบัญชี Kora คือ:\n\n\
          {code}\n\n\
          รหัสนี้จะหมดอายุภายใน 10 นาที\n\
          หากคุณไม่ได้เป็นผู้ร้องขอ กรุณาเพิกเฉยต่ออีเมลฉบับนี้"
@@ -72,7 +72,7 @@ pub async fn send_reset_otp(to_email: &str, username: &str, code: &str) -> Resul
     let email = Message::builder()
         .from(from)
         .to(to)
-        .subject("รหัสยืนยันรีเซ็ตรหัสผ่าน FerroChat")
+        .subject("รหัสยืนยันรีเซ็ตรหัสผ่าน Kora")
         .header(ContentType::TEXT_PLAIN)
         .body(body)
         .map_err(|e| format!("Failed to build email: {e}"))?;
