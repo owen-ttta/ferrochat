@@ -120,6 +120,46 @@ impl NetClient {
 
         Self { tx: NetSender(tx), rx, task }
     }
+
+    /// Send a single pre-auth request over WebSocket and await one ServerMsg reply.
+    pub fn request_once(
+        rt: &tokio::runtime::Runtime,
+        url: String,
+        msg: ClientMsg,
+        ctx: eframe::egui::Context,
+    ) -> std_mpsc::Receiver<Result<ServerMsg, String>> {
+        let (tx, rx) = std_mpsc::channel();
+        rt.spawn(async move {
+            let res: Result<ServerMsg, String> = async {
+                let (ws, _) =
+                    tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(url.as_str()))
+                        .await
+                        .map_err(|_| "Connection timed out".to_string())?
+                        .map_err(|_| "Cannot connect to server".to_string())?;
+                let (mut sink, mut stream) = ws.split();
+                let payload = serde_json::to_string(&msg).map_err(|_| "Invalid request".to_string())?;
+                sink.send(Message::Text(payload)).await.map_err(|_| "Failed to send request".to_string())?;
+                let reply = tokio::time::timeout(Duration::from_secs(20), async {
+                    while let Some(item) = stream.next().await {
+                        if let Ok(Message::Text(t)) = item {
+                            if let Ok(m) = serde_json::from_str::<ServerMsg>(&t) {
+                                return Ok(m);
+                            }
+                        }
+                    }
+                    Err("Connection closed".to_string())
+                })
+                .await
+                .map_err(|_| "Request timed out".to_string())??;
+                let _ = sink.close().await;
+                Ok(reply)
+            }
+            .await;
+            let _ = tx.send(res);
+            ctx.request_repaint();
+        });
+        rx
+    }
 }
 
 impl Drop for NetClient {

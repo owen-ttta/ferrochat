@@ -1,7 +1,7 @@
 //! Headless UI test: runs the real app against a real server, renders PNG screenshots.
 //! Run with: SNAP_DIR=/some/dir cargo test --release ui_screenshots -- --ignored --nocapture
 
-use crate::app::{App, Modal, Screen, SettingsTab};
+use crate::app::{App, AuthMode, Modal, Screen, SettingsTab};
 use crate::FerroChat;
 use base64::Engine as _;
 use eframe::egui;
@@ -15,7 +15,7 @@ type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<t
 
 async fn bot(url: &str, name: &str) -> (Ws, UserInfo, Vec<ServerInfo>) {
     let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
-    let reg = ClientMsg::Register { username: name.into(), password: "secret123".into() };
+    let reg = ClientMsg::Register { username: name.into(), password: "secret123".into(), email: String::new() };
     ws.send(Message::Text(serde_json::to_string(&reg).unwrap())).await.unwrap();
     let mut me = None;
     loop {
@@ -89,8 +89,9 @@ fn ui_screenshots() {
     {
         let app = &mut h.state_mut().0;
         app.address = format!("127.0.0.1:{port}");
-        app.register_mode = true;
+        app.auth_mode = AuthMode::Register;
         app.username = "ploy".into();
+        app.email = "ploy@example.com".into();
     }
     pump(&mut h, 1.0, |_| false);
     save(&mut h, "01_register");
@@ -258,6 +259,8 @@ fn ui_screenshots() {
             about: "".into(),
             custom_status: "".into(),
             color: 0xE56B2F,
+            email: "ploy@example.com".into(),
+            email_pw: String::new(),
             old_pw: String::new(),
             new_pw: String::new(),
         });

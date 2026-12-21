@@ -48,7 +48,9 @@ async fn auth(url: &str, msg: ClientMsg) -> Result<Client, String> {
 }
 
 async fn register(url: &str, name: &str) -> Client {
-    auth(url, ClientMsg::Register { username: name.into(), password: "secret123".into() }).await.unwrap()
+    auth(url, ClientMsg::Register { username: name.into(), password: "secret123".into(), email: String::new() })
+        .await
+        .unwrap()
 }
 
 async fn next_json(ws: &mut Ws) -> ServerMsg {
@@ -94,11 +96,21 @@ async fn full_feature_flow() {
     let mut b = register(&url, "บ็อบ").await;
     assert_eq!(b.servers[0].id, home.id, "later users auto-join Home");
     assert!(
-        auth(&url, ClientMsg::Register { username: "ALICE".into(), password: "whatever1".into() }).await.is_err(),
+        auth(
+            &url,
+            ClientMsg::Register { username: "ALICE".into(), password: "whatever1".into(), email: String::new() }
+        )
+        .await
+        .is_err(),
         "usernames are case-insensitive unique"
     );
     assert!(auth(&url, ClientMsg::Login { username: "alice".into(), password: "wrong-pass".into() }).await.is_err());
-    assert!(auth(&url, ClientMsg::Register { username: "x y".into(), password: "secret123".into() }).await.is_err());
+    assert!(auth(
+        &url,
+        ClientMsg::Register { username: "x y".into(), password: "secret123".into(), email: String::new() }
+    )
+    .await
+    .is_err());
     assert!(auth(&url, ClientMsg::Resume { token: "nope".into() }).await.is_err());
 
     // ---------- messaging + Thai + attachment
@@ -278,6 +290,50 @@ async fn full_feature_flow() {
     send(&mut b.ws, ClientMsg::ChangePassword { old: "secret123".into(), new: "newpass1".into() }).await;
     expect!(&mut b.ws, ServerMsg::Info { .. } => ());
     assert!(auth(&url, ClientMsg::Login { username: "บ็อบ".into(), password: "newpass1".into() }).await.is_ok());
+
+    // ---------- email & forgot-password OTP reset
+    send(&mut b.ws, ClientMsg::UpdateEmail { email: "bob@example.com".into(), password: "wrong".into() }).await;
+    expect!(&mut b.ws, ServerMsg::Error { .. } => ());
+    send(&mut b.ws, ClientMsg::UpdateEmail { email: "bob@example.com".into(), password: "newpass1".into() }).await;
+    let updated_email = expect!(&mut b.ws, ServerMsg::EmailUpdated { email } => email);
+    assert_eq!(updated_email, "bob@example.com");
+
+    let otp_file = dir.join("test_otp.txt");
+    std::env::set_var("FERROCHAT_TEST_OTP_FILE", &otp_file);
+    let (mut rws, _) = connect_async(&url).await.unwrap();
+    send(&mut rws, ClientMsg::RequestPasswordReset { identifier: "bob@example.com".into() }).await;
+    expect!(&mut rws, ServerMsg::PasswordResetSent { .. } => ());
+    let otp_raw = std::fs::read_to_string(&otp_file).unwrap();
+    let (sent_to, otp_code) = otp_raw.split_once('|').unwrap();
+    assert_eq!(sent_to, "bob@example.com");
+    assert_eq!(otp_code.len(), 6);
+    // wrong OTP fails
+    send(
+        &mut rws,
+        ClientMsg::ResetPassword {
+            identifier: "bob@example.com".into(),
+            code: "000000".into(),
+            new_password: "resetpass1".into(),
+        },
+    )
+    .await;
+    if otp_code != "000000" {
+        expect!(&mut rws, ServerMsg::AuthError { .. } => ());
+    }
+    // valid OTP resets password
+    send(
+        &mut rws,
+        ClientMsg::ResetPassword {
+            identifier: "bob@example.com".into(),
+            code: otp_code.into(),
+            new_password: "resetpass1".into(),
+        },
+    )
+    .await;
+    expect!(&mut rws, ServerMsg::PasswordResetOk { .. } => ());
+    std::env::remove_var("FERROCHAT_TEST_OTP_FILE");
+    assert!(auth(&url, ClientMsg::Login { username: "บ็อบ".into(), password: "newpass1".into() }).await.is_err());
+    assert!(auth(&url, ClientMsg::Login { username: "บ็อบ".into(), password: "resetpass1".into() }).await.is_ok());
 
     // ---------- voice relay
     send(&mut a.ws, ClientMsg::VoiceJoin { channel_id: voice_ch }).await;

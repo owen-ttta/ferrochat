@@ -269,6 +269,11 @@ fn new_token() -> String {
     format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
 }
 
+fn generate_otp() -> String {
+    use argon2::password_hash::rand_core::{OsRng, RngCore};
+    format!("{:06}", OsRng.next_u32() % 1_000_000)
+}
+
 fn valid_username(u: &str) -> Result<(), &'static str> {
     let n = u.chars().count();
     if !(2..=32).contains(&n) {
@@ -280,20 +285,133 @@ fn valid_username(u: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn valid_email(e: &str) -> Result<(), &'static str> {
+    let n = e.chars().count();
+    if n == 0 || n > 120 || e.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("Invalid email address");
+    }
+    let Some((local, domain)) = e.split_once('@') else {
+        return Err("Invalid email address");
+    };
+    if local.is_empty()
+        || domain.is_empty()
+        || domain.contains('@')
+        || !domain.contains('.')
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+    {
+        return Err("Invalid email address");
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- websocket
 
 async fn ws_handler(ws: WebSocketUpgrade, State(state): State<St>) -> impl IntoResponse {
     ws.max_message_size(MAX_ATTACHMENT_BYTES * 2).on_upgrade(move |socket| handle_socket(socket, state))
 }
 
+async fn request_password_reset(state: &St, identifier: String) -> Result<String, String> {
+    let identifier = identifier.trim().to_string();
+    if identifier.is_empty() {
+        return Err("Please enter your username or email".into());
+    }
+    let st = state.clone();
+    let prep =
+        tokio::task::spawn_blocking(move || -> anyhow::Result<Result<(UserId, String, String, String), String>> {
+            let db = st.db.lock().unwrap();
+            let Some((uid, username, email)) = db::user_by_identifier(&db, &identifier)? else {
+                return Ok(Err("Account not found".into()));
+            };
+            if email.is_empty() {
+                return Ok(Err("No email is linked to this account".into()));
+            }
+            let now = db::now();
+            if let Some((_, _, _, last_sent_at)) = db::get_password_reset(&db, uid)? {
+                if last_sent_at + 60 > now {
+                    return Ok(Err("Please wait 60 seconds before requesting a new code".into()));
+                }
+            }
+            let code = generate_otp();
+            let code_hash = hash_password(&code)?;
+            db::upsert_password_reset(&db, uid, &code_hash, now + 600, now)?;
+            Ok(Ok((uid, username, email, code)))
+        })
+        .await;
+
+    let (uid, username, email, code) = match prep {
+        Ok(Ok(Ok(v))) => v,
+        Ok(Ok(Err(msg))) => return Err(msg),
+        Ok(Err(e)) => return Err(format!("Server error: {e}")),
+        Err(e) => return Err(format!("Server error: {e}")),
+    };
+
+    if let Err(e) = crate::mail::send_reset_otp(&email, &username, &code).await {
+        let _ = db::delete_password_reset(&state.db.lock().unwrap(), uid);
+        return Err(e);
+    }
+    Ok("OTP sent to your email".into())
+}
+
+async fn reset_password(state: &St, identifier: String, code: String, new_password: String) -> Result<String, String> {
+    let identifier = identifier.trim().to_string();
+    let code = code.trim().to_string();
+    if identifier.is_empty() || code.is_empty() {
+        return Err("Please enter your username/email and OTP code".into());
+    }
+    if new_password.chars().count() < 6 {
+        return Err("New password must be at least 6 characters".into());
+    }
+    let st = state.clone();
+    let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Result<String, String>> {
+        let db = st.db.lock().unwrap();
+        let Some((uid, _, _)) = db::user_by_identifier(&db, &identifier)? else {
+            return Ok(Err("Account not found".into()));
+        };
+        let Some((code_hash, expires_at, attempts, _)) = db::get_password_reset(&db, uid)? else {
+            return Ok(Err("No active reset code, please request a new code".into()));
+        };
+        let now = db::now();
+        if expires_at < now {
+            db::delete_password_reset(&db, uid)?;
+            return Ok(Err("Reset code has expired".into()));
+        }
+        if attempts >= 5 {
+            db::delete_password_reset(&db, uid)?;
+            return Ok(Err("Too many wrong attempts, please request a new code".into()));
+        }
+        if !verify_password(&code, &code_hash) {
+            db::inc_password_reset_attempts(&db, uid)?;
+            return Ok(Err("Invalid reset code".into()));
+        }
+        let new_hash = hash_password(&new_password)?;
+        db.execute("UPDATE users SET password_hash = ?1 WHERE id = ?2", params![new_hash, uid])?;
+        db::delete_password_reset(&db, uid)?;
+        db.execute("DELETE FROM sessions WHERE user_id = ?1", [uid])?;
+        Ok(Ok("Password has been reset".into()))
+    })
+    .await;
+    match res {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => Err(format!("Server error: {e}")),
+        Err(e) => Err(format!("Server error: {e}")),
+    }
+}
+
 async fn authenticate(state: &St, msg: ClientMsg) -> Result<(UserId, String), String> {
     let st = state.clone();
     let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Result<(UserId, String), String>> {
         match msg {
-            ClientMsg::Register { username, password } => {
+            ClientMsg::Register { username, password, email } => {
                 let username = username.trim().to_string();
+                let email = email.trim().to_lowercase();
                 if let Err(e) = valid_username(&username) {
                     return Ok(Err(e.into()));
+                }
+                if !email.is_empty() {
+                    if let Err(e) = valid_email(&email) {
+                        return Ok(Err(e.into()));
+                    }
                 }
                 if password.chars().count() < 6 {
                     return Ok(Err("Password must be at least 6 characters".into()));
@@ -303,13 +421,16 @@ async fn authenticate(state: &St, msg: ClientMsg) -> Result<(UserId, String), St
                 if db::user_by_name(&db, &username)?.is_some() {
                     return Ok(Err("That username is taken".into()));
                 }
+                if !email.is_empty() && db::user_by_email(&db, &email)?.is_some() {
+                    return Ok(Err("That email is already in use".into()));
+                }
                 let color = {
                     let h = username.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
                     [0x5865F2, 0xEB459E, 0x3BA55D, 0xFAA61A, 0xED4245, 0x1ABC9C, 0x9B59B6, 0xE67E22][(h % 8) as usize]
                 };
                 db.execute(
-                    "INSERT INTO users (username, password_hash, display_name, color, created_at) VALUES (?1, ?2, ?1, ?3, ?4)",
-                    params![username, hash, color, db::now()],
+                    "INSERT INTO users (username, email, password_hash, display_name, color, created_at) VALUES (?1, ?2, ?3, ?1, ?4, ?5)",
+                    params![username, email, hash, color, db::now()],
                 )?;
                 let uid = db.last_insert_rowid();
                 // Everyone lands in the first ("Home") server; the very first user creates & owns it.
@@ -364,18 +485,38 @@ async fn authenticate(state: &St, msg: ClientMsg) -> Result<(UserId, String), St
 async fn handle_socket(socket: WebSocket, state: St) {
     let (mut sink, mut stream) = socket.split();
 
-    // ---- 1. authenticate
+    // ---- 1. authenticate (also handles pre-auth password reset requests)
     let (user_id, token) = loop {
         let Some(Ok(msg)) = stream.next().await else { return };
         let Message::Text(t) = msg else { continue };
         let Ok(cm) = serde_json::from_str::<ClientMsg>(&t) else { continue };
-        match authenticate(&state, cm).await {
-            Ok(ok) => break ok,
-            Err(message) => {
-                if sink.send(Message::Text(json(&ServerMsg::AuthError { message }))).await.is_err() {
+        match cm {
+            ClientMsg::RequestPasswordReset { identifier } => {
+                let reply = match request_password_reset(&state, identifier).await {
+                    Ok(message) => ServerMsg::PasswordResetSent { message },
+                    Err(message) => ServerMsg::AuthError { message },
+                };
+                if sink.send(Message::Text(json(&reply))).await.is_err() {
                     return;
                 }
             }
+            ClientMsg::ResetPassword { identifier, code, new_password } => {
+                let reply = match reset_password(&state, identifier, code, new_password).await {
+                    Ok(message) => ServerMsg::PasswordResetOk { message },
+                    Err(message) => ServerMsg::AuthError { message },
+                };
+                if sink.send(Message::Text(json(&reply))).await.is_err() {
+                    return;
+                }
+            }
+            other => match authenticate(&state, other).await {
+                Ok(ok) => break ok,
+                Err(message) => {
+                    if sink.send(Message::Text(json(&ServerMsg::AuthError { message }))).await.is_err() {
+                        return;
+                    }
+                }
+            },
         }
     };
 
@@ -415,8 +556,9 @@ async fn handle_socket(socket: WebSocket, state: St) {
                 presence.push((u.id, s));
             }
         }
+        let email = db::user_email(&db, user_id)?;
         Ok((
-            ServerMsg::AuthOk { token: token.clone(), me },
+            ServerMsg::AuthOk { token: token.clone(), me, email },
             ServerMsg::Ready { servers, dms: db::user_dms(&db, user_id)?, users, presence, voice: state.voice_map() },
         ))
     })();
@@ -503,7 +645,11 @@ fn relay_voice(state: &AppState, user_id: UserId, conn_id: u64, pcm: &[u8]) {
 
 fn handle_msg(st: &AppState, me: UserId, conn_id: u64, msg: ClientMsg) -> anyhow::Result<()> {
     match msg {
-        ClientMsg::Register { .. } | ClientMsg::Login { .. } | ClientMsg::Resume { .. } => {}
+        ClientMsg::Register { .. }
+        | ClientMsg::Login { .. }
+        | ClientMsg::Resume { .. }
+        | ClientMsg::RequestPasswordReset { .. }
+        | ClientMsg::ResetPassword { .. } => {}
 
         // ------------------------------------------------ messages
         ClientMsg::FetchHistory { channel_id, before } => {
@@ -870,6 +1016,26 @@ fn handle_msg(st: &AppState, me: UserId, conn_id: u64, msg: ClientMsg) -> anyhow
             let h = hash_password(&new)?;
             st.db.lock().unwrap().execute("UPDATE users SET password_hash = ?1 WHERE id = ?2", params![h, me])?;
             st.send_conn(conn_id, &ServerMsg::Info { message: "Password changed".into() });
+        }
+        ClientMsg::UpdateEmail { email, password } => {
+            let email = email.trim().to_lowercase();
+            if let Err(e) = valid_email(&email) {
+                bail!("{e}");
+            }
+            let db = st.db.lock().unwrap();
+            let hash = db::password_hash(&db, me)?;
+            if !verify_password(&password, &hash) {
+                bail!("Current password is incorrect");
+            }
+            if let Some(other) = db::user_by_email(&db, &email)? {
+                if other != me {
+                    bail!("That email is already in use");
+                }
+            }
+            db.execute("UPDATE users SET email = ?1 WHERE id = ?2", params![email, me])?;
+            drop(db);
+            st.send_conn(conn_id, &ServerMsg::EmailUpdated { email });
+            st.send_conn(conn_id, &ServerMsg::Info { message: "Email updated".into() });
         }
 
         // ------------------------------------------------ voice

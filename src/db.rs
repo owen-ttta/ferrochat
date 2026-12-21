@@ -16,6 +16,7 @@ pub fn open(path: &std::path::Path) -> anyhow::Result<Db> {
          CREATE TABLE IF NOT EXISTS users (
              id INTEGER PRIMARY KEY AUTOINCREMENT,
              username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+             email TEXT NOT NULL DEFAULT '',
              password_hash TEXT NOT NULL,
              display_name TEXT NOT NULL DEFAULT '',
              about TEXT NOT NULL DEFAULT '',
@@ -23,6 +24,13 @@ pub fn open(path: &std::path::Path) -> anyhow::Result<Db> {
              color INTEGER NOT NULL DEFAULT 0,
              status TEXT NOT NULL DEFAULT 'Online',
              created_at INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS password_resets (
+             user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+             code_hash TEXT NOT NULL,
+             expires_at INTEGER NOT NULL,
+             attempts INTEGER NOT NULL DEFAULT 0,
+             last_sent_at INTEGER NOT NULL
          );
          CREATE TABLE IF NOT EXISTS sessions (
              token TEXT PRIMARY KEY,
@@ -90,6 +98,17 @@ pub fn open(path: &std::path::Path) -> anyhow::Result<Db> {
              PRIMARY KEY (message_id, user_id, emoji)
          );",
     )?;
+    // Idempotent migration for existing databases created before `email` existed.
+    let mut stmt = conn.prepare("PRAGMA table_info(users)")?;
+    let cols: Vec<String> = stmt.query_map([], |r| r.get(1))?.collect::<Result<_, _>>()?;
+    drop(stmt);
+    if !cols.iter().any(|c| c == "email") {
+        conn.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''", [])?;
+    }
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email COLLATE NOCASE) WHERE email != ''",
+        [],
+    )?;
     Ok(conn)
 }
 
@@ -150,6 +169,57 @@ pub fn all_users(db: &Db) -> rusqlite::Result<Vec<UserInfo>> {
 pub fn user_by_name(db: &Db, name: &str) -> rusqlite::Result<Option<(UserId, String)>> {
     db.query_row("SELECT id, password_hash FROM users WHERE username = ?1", [name], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
+}
+
+pub fn user_email(db: &Db, id: UserId) -> rusqlite::Result<String> {
+    db.query_row("SELECT email FROM users WHERE id = ?1", [id], |r| r.get(0))
+}
+
+pub fn user_by_email(db: &Db, email: &str) -> rusqlite::Result<Option<UserId>> {
+    db.query_row("SELECT id FROM users WHERE email = ?1 COLLATE NOCASE AND email != ''", [email], |r| r.get(0))
+        .optional()
+}
+
+pub fn user_by_identifier(db: &Db, identifier: &str) -> rusqlite::Result<Option<(UserId, String, String)>> {
+    db.query_row(
+        "SELECT id, username, email FROM users WHERE username = ?1 COLLATE NOCASE OR (email != '' AND email = ?1 COLLATE NOCASE)",
+        [identifier],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+}
+
+pub fn get_password_reset(db: &Db, user_id: UserId) -> rusqlite::Result<Option<(String, i64, i64, i64)>> {
+    db.query_row(
+        "SELECT code_hash, expires_at, attempts, last_sent_at FROM password_resets WHERE user_id = ?1",
+        [user_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )
+    .optional()
+}
+
+pub fn upsert_password_reset(
+    db: &Db,
+    user_id: UserId,
+    code_hash: &str,
+    expires_at: i64,
+    last_sent_at: i64,
+) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO password_resets (user_id, code_hash, expires_at, attempts, last_sent_at) VALUES (?1, ?2, ?3, 0, ?4)",
+        params![user_id, code_hash, expires_at, last_sent_at],
+    )?;
+    Ok(())
+}
+
+pub fn inc_password_reset_attempts(db: &Db, user_id: UserId) -> rusqlite::Result<()> {
+    db.execute("UPDATE password_resets SET attempts = attempts + 1 WHERE user_id = ?1", [user_id])?;
+    Ok(())
+}
+
+pub fn delete_password_reset(db: &Db, user_id: UserId) -> rusqlite::Result<()> {
+    db.execute("DELETE FROM password_resets WHERE user_id = ?1", [user_id])?;
+    Ok(())
 }
 
 pub fn password_hash(db: &Db, id: UserId) -> rusqlite::Result<String> {

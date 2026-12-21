@@ -104,7 +104,10 @@ impl App {
         }
         self.toast_ui(&ctx);
         // keep animations / typing / speaking indicators fresh
-        let busy = self.voice_channel.is_some() || self.typing.values().any(|t| !t.is_empty()) || self.toast.is_some();
+        let busy = self.voice_channel.is_some()
+            || self.typing.values().any(|t| !t.is_empty())
+            || self.toast.is_some()
+            || self.auth_pending.is_some();
         ctx.request_repaint_after(Duration::from_millis(if busy { 120 } else { 1000 }));
     }
 
@@ -112,60 +115,164 @@ impl App {
 
     fn auth_screen(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let pending = self.auth_pending.is_some();
         egui::CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
             let card_w = 460.0;
             let avail = ui.available_rect_before_wrap();
-            let h = if self.register_mode { 455.0 } else { 385.0 };
+            let h = match self.auth_mode {
+                AuthMode::Login => 415.0,
+                AuthMode::Register => 540.0,
+                AuthMode::ForgotRequest => 340.0,
+                AuthMode::ForgotReset => 560.0,
+            };
             let card = Rect::from_center_size(avail.center(), vec2(card_w, h));
             ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
                 glass_float_frame(20, Margin::same(32)).show(ui, |ui| {
                     ui.set_width(card_w - 64.0);
                     ui.vertical_centered(|ui| {
-                        let title = if self.register_mode {
-                            "สร้างบัญชีใหม่"
-                        } else {
-                            "ยินดีต้อนรับกลับมา!"
+                        let (title, sub) = match self.auth_mode {
+                            AuthMode::Login => ("ยินดีต้อนรับกลับมา!", "FerroChat"),
+                            AuthMode::Register => ("สร้างบัญชีใหม่", "FerroChat"),
+                            AuthMode::ForgotRequest => ("ลืมรหัสผ่าน", "กรอกชื่อผู้ใช้หรืออีเมลเพื่อรับรหัส OTP 6 หลัก"),
+                            AuthMode::ForgotReset => ("ตั้งรหัสผ่านใหม่", "กรอกรหัส OTP ที่ได้รับทางอีเมล"),
                         };
                         ui.label(RichText::new(title).size(24.0).family(bold()).color(TEXT_BRIGHT));
-                        ui.label(RichText::new("FerroChat").color(MUTED));
+                        ui.label(RichText::new(sub).color(MUTED));
                     });
                     ui.add_space(18.0);
-                    field_label(ui, "ชื่อผู้ใช้");
-                    let r1 = text_field(ui, &mut self.username, "กรอกชื่อผู้ใช้", false);
-                    ui.add_space(10.0);
-                    field_label(ui, "รหัสผ่าน");
-                    let r2 = text_field(ui, &mut self.password, "รหัสผ่าน (อย่างน้อย 6 ตัวอักษร)", true);
-                    let mut enter = (r1.lost_focus() || r2.lost_focus()) && ui.input(|i| i.key_pressed(Key::Enter));
-                    if self.register_mode {
-                        ui.add_space(10.0);
-                        field_label(ui, "ยืนยันรหัสผ่าน");
-                        let r3 = text_field(ui, &mut self.password2, "กรอกรหัสผ่านอีกครั้ง", true);
-                        enter |= r3.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    }
-                    ui.add_space(18.0);
-                    let label = if self.register_mode {
-                        "สมัครสมาชิก"
+                    let mut enter = false;
+                    ui.add_enabled_ui(!pending, |ui| match self.auth_mode {
+                        AuthMode::Login => {
+                            field_label(ui, "ชื่อผู้ใช้");
+                            let r1 = text_field(ui, &mut self.username, "กรอกชื่อผู้ใช้", false);
+                            ui.add_space(10.0);
+                            field_label(ui, "รหัสผ่าน");
+                            let r2 = text_field(ui, &mut self.password, "กรอกรหัสผ่าน", true);
+                            enter = (r1.lost_focus() || r2.lost_focus()) && ui.input(|i| i.key_pressed(Key::Enter));
+                            ui.add_space(6.0);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.link(RichText::new("ลืมรหัสผ่าน?").color(LINK).size(13.0)).clicked()
+                                {
+                                    if self.reset_identifier.is_empty() && !self.username.trim().is_empty() {
+                                        self.reset_identifier = self.username.trim().to_string();
+                                    }
+                                    self.auth_mode = AuthMode::ForgotRequest;
+                                    self.auth_error = None;
+                                    self.auth_notice = None;
+                                }
+                            });
+                        }
+                        AuthMode::Register => {
+                            field_label(ui, "ชื่อผู้ใช้");
+                            let r1 = text_field(ui, &mut self.username, "กรอกชื่อผู้ใช้", false);
+                            ui.add_space(10.0);
+                            field_label(ui, "อีเมล (สำหรับกู้คืนรหัสผ่าน)");
+                            let r_email = text_field(ui, &mut self.email, "name@example.com", false);
+                            ui.add_space(10.0);
+                            field_label(ui, "รหัสผ่าน");
+                            let r2 = text_field(ui, &mut self.password, "รหัสผ่าน (อย่างน้อย 6 ตัวอักษร)", true);
+                            ui.add_space(10.0);
+                            field_label(ui, "ยืนยันรหัสผ่าน");
+                            let r3 = text_field(ui, &mut self.password2, "กรอกรหัสผ่านอีกครั้ง", true);
+                            enter = (r1.lost_focus() || r_email.lost_focus() || r2.lost_focus() || r3.lost_focus())
+                                && ui.input(|i| i.key_pressed(Key::Enter));
+                        }
+                        AuthMode::ForgotRequest => {
+                            field_label(ui, "ชื่อผู้ใช้หรืออีเมล");
+                            let r = text_field(ui, &mut self.reset_identifier, "กรอกชื่อผู้ใช้หรืออีเมลที่ลงทะเบียนไว้", false);
+                            enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                        }
+                        AuthMode::ForgotReset => {
+                            field_label(ui, "ชื่อผู้ใช้หรืออีเมล");
+                            let r1 = text_field(ui, &mut self.reset_identifier, "กรอกชื่อผู้ใช้หรืออีเมล", false);
+                            ui.add_space(10.0);
+                            field_label(ui, "รหัส OTP 6 หลัก");
+                            let r2 = text_field(ui, &mut self.reset_code, "เช่น 123456", false);
+                            ui.add_space(10.0);
+                            field_label(ui, "รหัสผ่านใหม่");
+                            let r3 = text_field(ui, &mut self.password, "รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)", true);
+                            ui.add_space(10.0);
+                            field_label(ui, "ยืนยันรหัสผ่านใหม่");
+                            let r4 = text_field(ui, &mut self.password2, "กรอกรหัสผ่านใหม่อีกครั้ง", true);
+                            enter = (r1.lost_focus() || r2.lost_focus() || r3.lost_focus() || r4.lost_focus())
+                                && ui.input(|i| i.key_pressed(Key::Enter));
+                        }
+                    });
+                    ui.add_space(16.0);
+                    let label = if pending {
+                        "กำลังดำเนินการ…"
                     } else {
-                        "เข้าสู่ระบบ"
+                        match self.auth_mode {
+                            AuthMode::Login => "เข้าสู่ระบบ",
+                            AuthMode::Register => "สมัครสมาชิก",
+                            AuthMode::ForgotRequest => "ส่งรหัส OTP ทางอีเมล",
+                            AuthMode::ForgotReset => "ตั้งรหัสผ่านใหม่",
+                        }
                     };
-                    if primary_button(ui, label, ACCENT) || enter {
+                    let clicked = ui.add_enabled_ui(!pending, |ui| primary_button(ui, label, ACCENT)).inner;
+                    if clicked || (!pending && enter) {
                         self.submit_auth(&ctx);
+                    }
+                    if let Some(n) = &self.auth_notice {
+                        ui.add_space(8.0);
+                        ui.colored_label(GREEN, n);
                     }
                     if let Some(e) = &self.auth_error {
                         ui.add_space(8.0);
                         ui.colored_label(RED, e);
                     }
                     ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        let (q, a) = if self.register_mode {
-                            ("มีบัญชีอยู่แล้ว?", "เข้าสู่ระบบ")
-                        } else {
-                            ("ยังไม่มีบัญชี?", "สมัครสมาชิก")
-                        };
-                        ui.label(RichText::new(q).color(MUTED));
-                        if ui.link(RichText::new(a).color(LINK)).clicked() {
-                            self.register_mode = !self.register_mode;
-                            self.auth_error = None;
+                    ui.add_enabled_ui(!pending, |ui| match self.auth_mode {
+                        AuthMode::Login => {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("ยังไม่มีบัญชี?").color(MUTED));
+                                if ui.link(RichText::new("สมัครสมาชิก").color(LINK)).clicked() {
+                                    self.auth_mode = AuthMode::Register;
+                                    self.auth_error = None;
+                                    self.auth_notice = None;
+                                }
+                            });
+                        }
+                        AuthMode::Register => {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("มีบัญชีอยู่แล้ว?").color(MUTED));
+                                if ui.link(RichText::new("เข้าสู่ระบบ").color(LINK)).clicked() {
+                                    self.auth_mode = AuthMode::Login;
+                                    self.auth_error = None;
+                                    self.auth_notice = None;
+                                }
+                            });
+                        }
+                        AuthMode::ForgotRequest => {
+                            ui.horizontal(|ui| {
+                                if ui.link(RichText::new("มีรหัส OTP แล้ว").color(LINK)).clicked() {
+                                    self.auth_mode = AuthMode::ForgotReset;
+                                    self.auth_error = None;
+                                }
+                                ui.label(RichText::new("·").color(MUTED));
+                                if ui.link(RichText::new("กลับไปเข้าสู่ระบบ").color(LINK)).clicked()
+                                {
+                                    self.auth_mode = AuthMode::Login;
+                                    self.auth_error = None;
+                                    self.auth_notice = None;
+                                }
+                            });
+                        }
+                        AuthMode::ForgotReset => {
+                            ui.horizontal(|ui| {
+                                if ui.link(RichText::new("ขอรหัส OTP ใหม่").color(LINK)).clicked() {
+                                    self.auth_mode = AuthMode::ForgotRequest;
+                                    self.auth_error = None;
+                                    self.auth_notice = None;
+                                }
+                                ui.label(RichText::new("·").color(MUTED));
+                                if ui.link(RichText::new("กลับไปเข้าสู่ระบบ").color(LINK)).clicked()
+                                {
+                                    self.auth_mode = AuthMode::Login;
+                                    self.auth_error = None;
+                                    self.auth_notice = None;
+                                }
+                            });
                         }
                     });
                 });
@@ -858,6 +965,8 @@ impl App {
                         about: me.about.clone(),
                         custom_status: me.custom_status.clone(),
                         color: me.color,
+                        email: self.my_email.clone(),
+                        email_pw: String::new(),
                         old_pw: String::new(),
                         new_pw: String::new(),
                     });
@@ -2299,8 +2408,9 @@ impl App {
                     });
                 });
             }
-            Modal::Settings { tab, display_name, about, custom_status, color, old_pw, new_pw } => {
+            Modal::Settings { tab, display_name, about, custom_status, color, email, email_pw, old_pw, new_pw } => {
                 let username = self.me.as_ref().map(|m| m.username.clone()).unwrap_or_default();
+                let current_email = self.my_email.clone();
                 let level = self.voice.as_ref().map(|v| v.ctl.level());
                 keep = modal_ok(ctx, "ตั้งค่าผู้ใช้", 640.0, |ui| {
                     ui.horizontal_top(|ui| {
@@ -2369,13 +2479,41 @@ impl App {
                             SettingsTab::Account => {
                                 field_label(ui, "ชื่อผู้ใช้");
                                 ui.label(RichText::new(&username).color(TEXT_BRIGHT).size(16.0));
-                                ui.add_space(14.0);
+                                ui.add_space(6.0);
+                                if current_email.is_empty() {
+                                    ui.label(
+                                        RichText::new("ยังไม่ได้ผูกอีเมล — แนะนำให้เพิ่มไว้สำหรับกู้คืนรหัสผ่าน")
+                                            .color(YELLOW)
+                                            .size(12.0),
+                                    );
+                                } else {
+                                    ui.label(
+                                        RichText::new(format!("อีเมลปัจจุบัน: {current_email}")).color(MUTED).size(12.5),
+                                    );
+                                }
+                                ui.add_space(10.0);
+                                field_label(ui, "อีเมลสำหรับกู้คืนรหัสผ่าน");
+                                text_field(ui, email, "name@example.com", false);
+                                ui.add_space(6.0);
+                                field_label(ui, "รหัสผ่านปัจจุบัน (ยืนยันเพื่อบันทึกอีเมล)");
+                                text_field(ui, email_pw, "", true);
+                                ui.add_space(8.0);
+                                if primary_button(ui, "บันทึกอีเมล", BG_SELECTED) {
+                                    send = Some(ClientMsg::UpdateEmail {
+                                        email: email.clone(),
+                                        password: email_pw.clone(),
+                                    });
+                                    email_pw.clear();
+                                }
+                                ui.add_space(12.0);
+                                ui.separator();
+                                ui.add_space(8.0);
                                 field_label(ui, "รหัสผ่านปัจจุบัน");
                                 text_field(ui, old_pw, "", true);
-                                ui.add_space(8.0);
+                                ui.add_space(6.0);
                                 field_label(ui, "รหัสผ่านใหม่");
                                 text_field(ui, new_pw, "อย่างน้อย 6 ตัวอักษร", true);
-                                ui.add_space(14.0);
+                                ui.add_space(10.0);
                                 if primary_button(ui, "เปลี่ยนรหัสผ่าน", ACCENT) {
                                     send = Some(ClientMsg::ChangePassword {
                                         old: old_pw.clone(),

@@ -179,41 +179,141 @@ pub struct VoiceMember {
 #[serde(tag = "type")]
 pub enum ClientMsg {
     // auth
-    Register { username: String, password: String },
-    Login { username: String, password: String },
-    Resume { token: String },
+    Register {
+        username: String,
+        password: String,
+        #[serde(default)]
+        email: String,
+    },
+    Login {
+        username: String,
+        password: String,
+    },
+    Resume {
+        token: String,
+    },
+    RequestPasswordReset {
+        identifier: String,
+    },
+    ResetPassword {
+        identifier: String,
+        code: String,
+        new_password: String,
+    },
     // messages
-    SendMessage { channel_id: i64, content: String, reply_to: Option<i64>, attachment: Option<NewAttachment> },
-    EditMessage { message_id: i64, content: String },
-    DeleteMessage { message_id: i64 },
-    FetchHistory { channel_id: i64, before: Option<i64> },
-    React { message_id: i64, emoji: String },
-    SetPinned { message_id: i64, pinned: bool },
-    FetchPins { channel_id: i64 },
-    Search { server_id: Option<i64>, channel_id: Option<i64>, query: String },
-    Typing { channel_id: i64 },
+    SendMessage {
+        channel_id: i64,
+        content: String,
+        reply_to: Option<i64>,
+        attachment: Option<NewAttachment>,
+    },
+    EditMessage {
+        message_id: i64,
+        content: String,
+    },
+    DeleteMessage {
+        message_id: i64,
+    },
+    FetchHistory {
+        channel_id: i64,
+        before: Option<i64>,
+    },
+    React {
+        message_id: i64,
+        emoji: String,
+    },
+    SetPinned {
+        message_id: i64,
+        pinned: bool,
+    },
+    FetchPins {
+        channel_id: i64,
+    },
+    Search {
+        server_id: Option<i64>,
+        channel_id: Option<i64>,
+        query: String,
+    },
+    Typing {
+        channel_id: i64,
+    },
     // servers
-    CreateServer { name: String },
-    RenameServer { server_id: i64, name: String },
-    DeleteServer { server_id: i64 },
-    LeaveServer { server_id: i64 },
-    CreateInvite { server_id: i64 },
-    JoinInvite { code: String },
-    CreateChannel { server_id: i64, name: String, topic: String, kind: ChannelKind },
-    EditChannel { channel_id: i64, name: String, topic: String },
-    DeleteChannel { channel_id: i64 },
-    Kick { server_id: i64, user_id: UserId },
-    Ban { server_id: i64, user_id: UserId },
-    SetRole { server_id: i64, user_id: UserId, role: Role },
+    CreateServer {
+        name: String,
+    },
+    RenameServer {
+        server_id: i64,
+        name: String,
+    },
+    DeleteServer {
+        server_id: i64,
+    },
+    LeaveServer {
+        server_id: i64,
+    },
+    CreateInvite {
+        server_id: i64,
+    },
+    JoinInvite {
+        code: String,
+    },
+    CreateChannel {
+        server_id: i64,
+        name: String,
+        topic: String,
+        kind: ChannelKind,
+    },
+    EditChannel {
+        channel_id: i64,
+        name: String,
+        topic: String,
+    },
+    DeleteChannel {
+        channel_id: i64,
+    },
+    Kick {
+        server_id: i64,
+        user_id: UserId,
+    },
+    Ban {
+        server_id: i64,
+        user_id: UserId,
+    },
+    SetRole {
+        server_id: i64,
+        user_id: UserId,
+        role: Role,
+    },
     // dms & profile
-    OpenDm { user_id: UserId },
-    UpdateProfile { display_name: String, about: String, custom_status: String, color: u32 },
-    SetStatus { status: Status },
-    ChangePassword { old: String, new: String },
+    OpenDm {
+        user_id: UserId,
+    },
+    UpdateProfile {
+        display_name: String,
+        about: String,
+        custom_status: String,
+        color: u32,
+    },
+    SetStatus {
+        status: Status,
+    },
+    ChangePassword {
+        old: String,
+        new: String,
+    },
+    UpdateEmail {
+        email: String,
+        password: String,
+    },
     // voice (audio itself travels as binary frames)
-    VoiceJoin { channel_id: i64 },
+    VoiceJoin {
+        channel_id: i64,
+    },
     VoiceLeave,
-    VoiceState { muted: bool, deafened: bool },
+    VoiceState {
+        muted: bool,
+        deafened: bool,
+    },
 }
 
 /// Messages sent from server -> client
@@ -223,9 +323,20 @@ pub enum ServerMsg {
     AuthOk {
         token: String,
         me: UserInfo,
+        #[serde(default)]
+        email: String,
     },
     AuthError {
         message: String,
+    },
+    PasswordResetSent {
+        message: String,
+    },
+    PasswordResetOk {
+        message: String,
+    },
+    EmailUpdated {
+        email: String,
     },
     Ready {
         servers: Vec<ServerInfo>,

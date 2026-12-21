@@ -11,6 +11,7 @@ ExecStart=/opt/ferrochat/ferrochat-server 7878 /var/lib/ferrochat
 Restart=on-failure
 RestartSec=3
 Environment=RUST_LOG=info
+EnvironmentFile=-/etc/ferrochat/smtp.env
 
 # The binary binds 0.0.0.0; only accept connections from this host
 # (the Cloudflare tunnel connects via 127.0.0.1).

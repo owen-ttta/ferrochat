@@ -35,5 +35,20 @@ so it can only upload a new binary. `remote-deploy.sh` (installed as
 - `/opt/ferrochat/ferrochat-server` — binary (`.prev` = previous one)
 - `/var/lib/ferrochat/` — SQLite DB and attachments (systemd `StateDirectory`)
 - `/etc/systemd/system/ferrochat-server.service` — from `ferrochat-server.service`
+- `/etc/ferrochat/smtp.env` — optional SMTP credentials for password-reset OTP emails
+
+## SMTP (Forgot Password OTP)
+
+Create `/etc/ferrochat/smtp.env` (`chmod 600`) on the server and restart `ferrochat-server`:
+
+```env
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=your-email@gmail.com
+SMTP_PASS=your-app-password
+SMTP_FROM=FerroChat <your-email@gmail.com>
+# Optional: starttls (default for 587), tls (default for 465), or none
+SMTP_TLS=starttls
+```
 
 Logs: `journalctl -u ferrochat-server -f`

@@ -16,6 +16,14 @@ pub enum Screen {
     Main,
 }
 
+#[derive(PartialEq, Clone, Copy)]
+pub enum AuthMode {
+    Login,
+    Register,
+    ForgotRequest,
+    ForgotReset,
+}
+
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum View {
     Home,
@@ -78,6 +86,8 @@ pub enum Modal {
         about: String,
         custom_status: String,
         color: u32,
+        email: String,
+        email_pw: String,
         old_pw: String,
         new_pw: String,
     },
@@ -93,12 +103,17 @@ pub struct App {
     pub screen: Screen,
 
     // auth form
-    pub register_mode: bool,
+    pub auth_mode: AuthMode,
     pub username: String,
+    pub email: String,
     pub password: String,
     pub password2: String,
+    pub reset_identifier: String,
+    pub reset_code: String,
     pub address: String,
     pub auth_error: Option<String>,
+    pub auth_notice: Option<String>,
+    pub auth_pending: Option<std::sync::mpsc::Receiver<Result<ServerMsg, String>>>,
     pub tokens: HashMap<String, String>,
 
     // connection
@@ -117,6 +132,7 @@ pub struct App {
 
     // data
     pub me: Option<UserInfo>,
+    pub my_email: String,
     pub my_status: Status,
     pub users: HashMap<UserId, UserInfo>,
     pub presence: HashMap<UserId, Status>,
@@ -169,12 +185,17 @@ impl App {
         let mut app = Self {
             rt: tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime"),
             screen: Screen::Auth,
-            register_mode: false,
+            auth_mode: AuthMode::Login,
             username: get("username").unwrap_or_default(),
+            email: String::new(),
             password: String::new(),
             password2: String::new(),
+            reset_identifier: String::new(),
+            reset_code: String::new(),
             address: DEFAULT_SERVER.to_string(),
             auth_error: None,
+            auth_notice: None,
+            auth_pending: None,
             tokens,
             net: None,
             connected: false,
@@ -187,6 +208,7 @@ impl App {
             muted: false,
             deafened: false,
             me: None,
+            my_email: String::new(),
             my_status: Status::Online,
             users: HashMap::new(),
             presence: HashMap::new(),
@@ -268,21 +290,75 @@ impl App {
     }
 
     pub fn submit_auth(&mut self, ctx: &egui::Context) {
-        let username = self.username.trim().to_string();
-        if username.is_empty() || self.password.is_empty() {
-            self.auth_error = Some("กรุณากรอกชื่อผู้ใช้และรหัสผ่าน".into());
+        if self.auth_pending.is_some() {
             return;
         }
-        let msg = if self.register_mode {
-            if self.password != self.password2 {
-                self.auth_error = Some("รหัสผ่านไม่ตรงกัน".into());
-                return;
+        self.auth_error = None;
+        self.auth_notice = None;
+        match self.auth_mode {
+            AuthMode::Login => {
+                let username = self.username.trim().to_string();
+                if username.is_empty() || self.password.is_empty() {
+                    self.auth_error = Some("กรุณากรอกชื่อผู้ใช้และรหัสผ่าน".into());
+                    return;
+                }
+                self.connect(ctx, ClientMsg::Login { username, password: self.password.clone() });
             }
-            ClientMsg::Register { username, password: self.password.clone() }
-        } else {
-            ClientMsg::Login { username, password: self.password.clone() }
-        };
-        self.connect(ctx, msg);
+            AuthMode::Register => {
+                let username = self.username.trim().to_string();
+                let email = self.email.trim().to_string();
+                if username.is_empty() || self.password.is_empty() {
+                    self.auth_error = Some("กรุณากรอกชื่อผู้ใช้และรหัสผ่าน".into());
+                    return;
+                }
+                if email.is_empty() || !email.contains('@') {
+                    self.auth_error = Some("กรุณากรอกอีเมลให้ถูกต้อง (ใช้สำหรับกู้คืนรหัสผ่าน)".into());
+                    return;
+                }
+                if self.password != self.password2 {
+                    self.auth_error = Some("รหัสผ่านไม่ตรงกัน".into());
+                    return;
+                }
+                self.connect(ctx, ClientMsg::Register { username, password: self.password.clone(), email });
+            }
+            AuthMode::ForgotRequest => {
+                let identifier = self.reset_identifier.trim().to_string();
+                if identifier.is_empty() {
+                    self.auth_error = Some("กรุณากรอกชื่อผู้ใช้หรืออีเมล".into());
+                    return;
+                }
+                let (url, _) = net::normalize_url(&self.address, DEFAULT_PORT);
+                self.auth_pending = Some(NetClient::request_once(
+                    &self.rt,
+                    url,
+                    ClientMsg::RequestPasswordReset { identifier },
+                    ctx.clone(),
+                ));
+            }
+            AuthMode::ForgotReset => {
+                let identifier = self.reset_identifier.trim().to_string();
+                let code = self.reset_code.trim().to_string();
+                if identifier.is_empty() || code.is_empty() {
+                    self.auth_error = Some("กรุณากรอกชื่อผู้ใช้/อีเมล และรหัส OTP".into());
+                    return;
+                }
+                if self.password.chars().count() < 6 {
+                    self.auth_error = Some("รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร".into());
+                    return;
+                }
+                if self.password != self.password2 {
+                    self.auth_error = Some("รหัสผ่านไม่ตรงกัน".into());
+                    return;
+                }
+                let (url, _) = net::normalize_url(&self.address, DEFAULT_PORT);
+                self.auth_pending = Some(NetClient::request_once(
+                    &self.rt,
+                    url,
+                    ClientMsg::ResetPassword { identifier, code, new_password: self.password.clone() },
+                    ctx.clone(),
+                ));
+            }
+        }
     }
 
     pub fn logout(&mut self) {
@@ -291,6 +367,7 @@ impl App {
         self.net = None;
         self.connected = false;
         self.me = None;
+        self.my_email.clear();
         self.servers.clear();
         self.dms.clear();
         self.messages.clear();
@@ -304,6 +381,10 @@ impl App {
         self.modal = None;
         self.password.clear();
         self.password2.clear();
+        self.auth_mode = AuthMode::Login;
+        self.auth_error = None;
+        self.auth_notice = None;
+        self.auth_pending = None;
         self.screen = Screen::Auth;
     }
 
@@ -524,6 +605,48 @@ impl App {
     // ------------------------------------------------------------ events
 
     pub fn handle_events(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.auth_pending {
+            match rx.try_recv() {
+                Ok(Ok(ServerMsg::PasswordResetSent { message })) => {
+                    self.auth_pending = None;
+                    self.auth_error = None;
+                    self.auth_notice = Some(localize_server_msg(&message));
+                    self.password.clear();
+                    self.password2.clear();
+                    self.reset_code.clear();
+                    self.auth_mode = AuthMode::ForgotReset;
+                }
+                Ok(Ok(ServerMsg::PasswordResetOk { message })) => {
+                    self.auth_pending = None;
+                    self.auth_error = None;
+                    let text = localize_server_msg(&message);
+                    self.auth_notice = Some(text.clone());
+                    self.toast(text, false);
+                    self.password.clear();
+                    self.password2.clear();
+                    self.reset_code.clear();
+                    self.auth_mode = AuthMode::Login;
+                }
+                Ok(Ok(ServerMsg::AuthError { message })) => {
+                    self.auth_pending = None;
+                    self.auth_notice = None;
+                    self.auth_error = Some(localize_server_msg(&message));
+                }
+                Ok(Ok(_)) => {
+                    self.auth_pending = None;
+                }
+                Ok(Err(e)) => {
+                    self.auth_pending = None;
+                    self.auth_notice = None;
+                    self.auth_error = Some(localize_server_msg(&e));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.auth_pending = None;
+                    self.auth_error = Some("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้".into());
+                }
+            }
+        }
         let Some(net) = &self.net else { return };
         let events: Vec<NetEvent> = net.rx.try_iter().collect();
         for ev in events {
@@ -550,9 +673,11 @@ impl App {
 
     fn handle_server_msg(&mut self, m: ServerMsg, ctx: &egui::Context) {
         match m {
-            ServerMsg::AuthOk { token, me } => {
+            ServerMsg::AuthOk { token, me, email } => {
                 self.tokens.insert(self.conn_key.clone(), token);
                 self.username = me.username.clone();
+                self.my_email = email;
+                self.email.clear();
                 self.password.clear();
                 self.password2.clear();
                 self.users.insert(me.id, me.clone());
@@ -563,6 +688,13 @@ impl App {
                 self.net = None;
                 self.auth_error = Some(localize_server_msg(&message));
                 self.screen = Screen::Auth;
+            }
+            ServerMsg::PasswordResetSent { .. } | ServerMsg::PasswordResetOk { .. } => {}
+            ServerMsg::EmailUpdated { email } => {
+                self.my_email = email.clone();
+                if let Some(Modal::Settings { email: field, .. }) = &mut self.modal {
+                    *field = email;
+                }
             }
             ServerMsg::Ready { servers, dms, users, presence, voice } => {
                 let first_ready = self.screen != Screen::Main;
@@ -807,8 +939,27 @@ impl App {
 fn localize_server_msg(msg: &str) -> String {
     match msg {
         "Password changed" => "เปลี่ยนรหัสผ่านเรียบร้อยแล้ว".into(),
+        "Email updated" => "อัปเดตอีเมลเรียบร้อยแล้ว".into(),
+        "OTP sent to your email" => "ส่งรหัส OTP ไปยังอีเมลของคุณแล้ว (หมดอายุใน 10 นาที)".into(),
+        "Password has been reset" => "ตั้งรหัสผ่านใหม่เรียบร้อยแล้ว กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่".into(),
         "Wrong username or password" => "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง".into(),
         "That username is taken" => "ชื่อผู้ใช้นี้มีคนใช้งานแล้ว".into(),
+        "That email is already in use" => "อีเมลนี้ถูกใช้งานกับบัญชีอื่นแล้ว".into(),
+        "Invalid email address" => "รูปแบบอีเมลไม่ถูกต้อง".into(),
+        "Account not found" => "ไม่พบบัญชีผู้ใช้หรืออีเมลนี้".into(),
+        "No email is linked to this account" => "บัญชีนี้ยังไม่ได้ผูกอีเมลไว้".into(),
+        "Please enter your username or email" => "กรุณากรอกชื่อผู้ใช้หรืออีเมล".into(),
+        "Please enter your username/email and OTP code" => "กรุณากรอกชื่อผู้ใช้/อีเมล และรหัส OTP".into(),
+        "Please wait 60 seconds before requesting a new code" => "กรุณารอ 60 วินาทีก่อนขอรหัส OTP ใหม่".into(),
+        "No active reset code, please request a new code" => "ไม่มีรหัส OTP ที่ใช้งานอยู่ กรุณาขอรหัสใหม่".into(),
+        "Reset code has expired" => "รหัส OTP หมดอายุแล้ว กรุณาขอรหัสใหม่".into(),
+        "Too many wrong attempts, please request a new code" => "กรอกรหัส OTP ผิดเกินจำนวนครั้งที่กำหนด กรุณาขอรหัสใหม่".into(),
+        "Invalid reset code" => "รหัส OTP ไม่ถูกต้อง".into(),
+        "SMTP is not configured on this server" => "ระบบส่งอีเมลยังไม่ได้ตั้งค่าบนเซิร์ฟเวอร์".into(),
+        "Failed to send verification email" => "ส่งอีเมลยืนยันไม่สำเร็จ กรุณาลองใหม่อีกครั้ง".into(),
+        "Connection timed out" | "Request timed out" | "Cannot connect to server" | "Connection closed" => {
+            "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง".into()
+        }
         "Username must be 2–32 characters" => "ชื่อผู้ใช้ต้องมีความยาว 2–32 ตัวอักษร".into(),
         "Username cannot contain spaces, @ or #" => "ชื่อผู้ใช้ห้ามมีช่องว่าง, @ หรือ #".into(),
         "Password must be at least 6 characters" => "รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร".into(),
