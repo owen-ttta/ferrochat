@@ -1,0 +1,30 @@
+[package]
+name = "ferrochat"
+version = "0.1.0"
+edition = "2021"
+description = "Discord-style chat app (servers, channels, realtime messages) written in Rust"
+
+[[bin]]
+name = "ferrochat"
+path = "src/main.rs"
+
+[[bin]]
+name = "ferrochat-server"
+path = "src/bin/server.rs"
+
+[dependencies]
+eframe = { version = "0.38", features = ["persistence"] }
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.7", features = ["ws"] }
+tokio-tungstenite = "0.24"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "5"
+anyhow = "1"
+
+[profile.release]
+opt-level = 3
+strip = true
