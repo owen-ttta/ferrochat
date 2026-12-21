@@ -1,27 +1,91 @@
-use eframe::egui::{self, vec2, Align2, Color32, FontId, Sense};
+use eframe::egui::{self, vec2, Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, Sense, Shadow, Stroke};
 use ferrochat::protocol::Status;
 
-pub const BG_SERVERS: Color32 = Color32::from_rgb(0x1E, 0x1F, 0x22);
-pub const BG_SIDEBAR: Color32 = Color32::from_rgb(0x2B, 0x2D, 0x31);
-pub const BG_CHAT: Color32 = Color32::from_rgb(0x31, 0x33, 0x38);
-pub const BG_INPUT: Color32 = Color32::from_rgb(0x38, 0x3A, 0x40);
-pub const BG_USERBAR: Color32 = Color32::from_rgb(0x23, 0x24, 0x28);
-pub const BG_HOVER: Color32 = Color32::from_rgb(0x2E, 0x30, 0x35);
-pub const BG_SELECTED: Color32 = Color32::from_rgb(0x40, 0x42, 0x49);
-pub const BG_FLOAT: Color32 = Color32::from_rgb(0x11, 0x12, 0x14);
-pub const TEXT: Color32 = Color32::from_rgb(0xDB, 0xDE, 0xE1);
-pub const TEXT_BRIGHT: Color32 = Color32::from_rgb(0xF2, 0xF3, 0xF5);
-pub const MUTED: Color32 = Color32::from_rgb(0x94, 0x9B, 0xA4);
-pub const ACCENT: Color32 = Color32::from_rgb(0xE5, 0x6B, 0x2F); // rust orange
-pub const GREEN: Color32 = Color32::from_rgb(0x23, 0xA5, 0x5A);
-pub const YELLOW: Color32 = Color32::from_rgb(0xF0, 0xB2, 0x32);
-pub const RED: Color32 = Color32::from_rgb(0xDA, 0x37, 0x3C);
-pub const LINK: Color32 = Color32::from_rgb(0x00, 0xA8, 0xFC);
-pub const MENTION_BG: Color32 = Color32::from_rgba_premultiplied(0x3C, 0x34, 0x1C, 0xFF);
-pub const MENTION_BAR: Color32 = Color32::from_rgb(0xF0, 0xB2, 0x32);
+const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
+    Color32::from_rgba_premultiplied(
+        ((r as u16 * a as u16 + 127) / 255) as u8,
+        ((g as u16 * a as u16 + 127) / 255) as u8,
+        ((b as u16 * a as u16 + 127) / 255) as u8,
+        a,
+    )
+}
+
+// Deep Liquid Glass palette (macOS dark frosted glass)
+pub const BG_CANVAS: Color32 = Color32::from_rgb(0x09, 0x0D, 0x18);
+pub const BG_SERVERS: Color32 = rgba(15, 20, 36, 195);
+pub const BG_SIDEBAR: Color32 = rgba(20, 27, 46, 172);
+pub const BG_CHAT: Color32 = rgba(16, 22, 38, 145);
+pub const BG_INPUT: Color32 = rgba(255, 255, 255, 18);
+pub const BG_USERBAR: Color32 = rgba(12, 17, 30, 208);
+pub const BG_HOVER: Color32 = rgba(255, 255, 255, 15);
+pub const BG_SELECTED: Color32 = rgba(255, 255, 255, 28);
+pub const BG_FLOAT: Color32 = rgba(17, 23, 40, 235);
+pub const BG_CODE: Color32 = rgba(10, 14, 24, 195);
+pub const GLASS_RING: Color32 = Color32::from_rgb(0x14, 0x1B, 0x2E);
+pub const GLASS_BORDER: Color32 = rgba(255, 255, 255, 26);
+pub const GLASS_BORDER_STRONG: Color32 = rgba(255, 255, 255, 44);
+pub const GLASS_SCRIM: Color32 = rgba(4, 7, 16, 175);
+
+pub const TEXT: Color32 = Color32::from_rgb(0xE4, 0xEA, 0xF5);
+pub const TEXT_BRIGHT: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+pub const MUTED: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
+pub const ACCENT: Color32 = Color32::from_rgb(0x5E, 0x8B, 0xFF); // luminous glass blue-indigo
+pub const GREEN: Color32 = Color32::from_rgb(0x34, 0xD3, 0x99);
+pub const YELLOW: Color32 = Color32::from_rgb(0xFB, 0xBF, 0x24);
+pub const RED: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
+pub const LINK: Color32 = Color32::from_rgb(0x60, 0xA5, 0xFA);
+pub const MENTION_BG: Color32 = rgba(251, 191, 36, 28);
+pub const MENTION_BAR: Color32 = Color32::from_rgb(0xFB, 0xBF, 0x24);
 
 pub const PROFILE_COLORS: [u32; 10] =
-    [0x5865F2, 0xEB459E, 0x3BA55D, 0xFAA61A, 0xED4245, 0x1ABC9C, 0x9B59B6, 0xE67E22, 0x607D8B, 0xE56B2F];
+    [0x5E8BFF, 0xF472B6, 0x34D399, 0xFBBF24, 0xF87171, 0x2DD4BF, 0xA78BFA, 0xFB923C, 0x60A5FA, 0xE879F9];
+
+/// Paint a silky-smooth GPU-interpolated ambient glass backdrop with soft aurora glows.
+pub fn paint_glass_backdrop(p: &egui::Painter, rect: Rect) {
+    p.rect_filled(rect, 0.0, BG_CANVAS);
+    let glows = [
+        ((0.14, 0.18), 0.56, Color32::from_rgb(0x4F, 0x6B, 0xF5), 0.26_f32),
+        ((0.86, 0.84), 0.60, Color32::from_rgb(0x38, 0xBD, 0xF8), 0.20_f32),
+        ((0.78, 0.14), 0.44, Color32::from_rgb(0xA8, 0x55, 0xF7), 0.18_f32),
+        ((0.24, 0.86), 0.46, Color32::from_rgb(0x2D, 0xD4, 0xBF), 0.14_f32),
+    ];
+    let scale = rect.width().max(rect.height());
+    let segments: u32 = 48;
+    for (pos, r, color, alpha) in glows {
+        let center = rect.lerp_inside(vec2(pos.0, pos.1));
+        let radius = scale * r;
+        let center_col = color.gamma_multiply(alpha);
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(center, center_col);
+        for i in 0..segments {
+            let ang = (i as f32 / segments as f32) * std::f32::consts::TAU;
+            let pt = center + vec2(ang.cos() * radius, ang.sin() * radius);
+            mesh.colored_vertex(pt, Color32::TRANSPARENT);
+        }
+        for i in 0..segments {
+            let next = if i + 1 == segments { 1 } else { i + 2 };
+            mesh.add_triangle(0, i + 1, next);
+        }
+        p.add(egui::Shape::mesh(mesh));
+    }
+}
+
+pub fn glass_frame(fill: Color32, radius: u8, margin: Margin) -> Frame {
+    Frame::new()
+        .fill(fill)
+        .corner_radius(CornerRadius::same(radius))
+        .inner_margin(margin)
+        .stroke(Stroke::new(1.0_f32, GLASS_BORDER))
+}
+
+pub fn glass_float_frame(radius: u8, margin: Margin) -> Frame {
+    Frame::new()
+        .fill(BG_FLOAT)
+        .corner_radius(CornerRadius::same(radius))
+        .inner_margin(margin)
+        .stroke(Stroke::new(1.0_f32, GLASS_BORDER_STRONG))
+        .shadow(Shadow { offset: [0, 10], blur: 28, spread: 2, color: Color32::from_black_alpha(135) })
+}
 
 /// Bold font family (Thonburi-Bold on macOS).
 pub fn bold() -> egui::FontFamily {
@@ -59,10 +123,11 @@ pub fn avatar(ui: &mut egui::Ui, name: &str, color: u32, size: f32, opts: Avatar
 pub fn paint_avatar(p: &egui::Painter, rect: egui::Rect, name: &str, color: u32, opts: AvatarOpts) {
     let size = rect.width();
     p.circle_filled(rect.center(), size / 2.0, rgb(color));
+    p.circle_stroke(rect.center(), size / 2.0, Stroke::new(1.0_f32, GLASS_BORDER_STRONG));
     let letter: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     p.text(rect.center(), Align2::CENTER_CENTER, letter, FontId::proportional(size * 0.45), Color32::WHITE);
     if opts.speaking {
-        p.circle_stroke(rect.center(), size / 2.0 + 1.0, egui::Stroke::new(2.0_f32, GREEN));
+        p.circle_stroke(rect.center(), size / 2.0 + 1.5, Stroke::new(2.0_f32, GREEN));
     }
     if let Some(s) = opts.status {
         let r = (size * 0.18).max(5.0);
@@ -88,16 +153,35 @@ pub fn initials(name: &str) -> String {
     }
 }
 
+pub fn thai_date(d: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    let month = match d.month() {
+        1 => "มกราคม",
+        2 => "กุมภาพันธ์",
+        3 => "มีนาคม",
+        4 => "เมษายน",
+        5 => "พฤษภาคม",
+        6 => "มิถุนายน",
+        7 => "กรกฎาคม",
+        8 => "สิงหาคม",
+        9 => "กันยายน",
+        10 => "ตุลาคม",
+        11 => "พฤศจิกายน",
+        _ => "ธันวาคม",
+    };
+    format!("{} {} {}", d.day(), month, d.year() + 543)
+}
+
 pub fn format_time(ts: i64) -> String {
     use chrono::{Local, TimeZone};
     let Some(t) = Local.timestamp_opt(ts, 0).single() else { return String::new() };
     let today = Local::now().date_naive();
     if t.date_naive() == today {
-        format!("Today at {}", t.format("%H:%M"))
+        format!("วันนี้ เวลา {}", t.format("%H:%M"))
     } else if Some(t.date_naive()) == today.pred_opt() {
-        format!("Yesterday at {}", t.format("%H:%M"))
+        format!("เมื่อวาน เวลา {}", t.format("%H:%M"))
     } else {
-        t.format("%d/%m/%Y %H:%M").to_string()
+        format!("{} {}", thai_date(t.date_naive()), t.format("%H:%M"))
     }
 }
 
@@ -109,7 +193,7 @@ pub fn short_time(ts: i64) -> String {
 pub fn human_size(n: i64) -> String {
     let n = n as f64;
     if n < 1024.0 {
-        format!("{n} B")
+        format!("{n} ไบต์")
     } else if n < 1024.0 * 1024.0 {
         format!("{:.1} KB", n / 1024.0)
     } else {

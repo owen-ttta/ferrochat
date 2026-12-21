@@ -270,12 +270,12 @@ impl App {
     pub fn submit_auth(&mut self, ctx: &egui::Context) {
         let username = self.username.trim().to_string();
         if username.is_empty() || self.password.is_empty() {
-            self.auth_error = Some("กรอกชื่อผู้ใช้และรหัสผ่าน / Enter username and password".into());
+            self.auth_error = Some("กรุณากรอกชื่อผู้ใช้และรหัสผ่าน".into());
             return;
         }
         let msg = if self.register_mode {
             if self.password != self.password2 {
-                self.auth_error = Some("รหัสผ่านไม่ตรงกัน / Passwords do not match".into());
+                self.auth_error = Some("รหัสผ่านไม่ตรงกัน".into());
                 return;
             }
             ClientMsg::Register { username, password: self.password.clone() }
@@ -317,7 +317,7 @@ impl App {
         self.users
             .get(&id)
             .map(|u| if u.display_name.is_empty() { u.username.clone() } else { u.display_name.clone() })
-            .unwrap_or_else(|| "Unknown".into())
+            .unwrap_or_else(|| "ไม่ทราบชื่อ".into())
     }
 
     pub fn user_color(&self, id: UserId) -> u32 {
@@ -371,7 +371,7 @@ impl App {
         if let Some(dm) = self.dm(id) {
             return format!("@{}", self.user_name(self.dm_partner(dm)));
         }
-        "unknown".into()
+        "ไม่ทราบห้อง".into()
     }
 
     pub fn mention_map(&self) -> HashMap<String, (UserId, String)> {
@@ -455,7 +455,7 @@ impl App {
         if self.voice.is_none() {
             let engine = VoiceEngine::start(sender, self.mixer.clone());
             if let Some(w) = &engine.warning {
-                self.toast(format!("Voice: {w}"), true);
+                self.toast(format!("เสียง: {w}"), true);
             }
             self.voice = Some(engine);
         }
@@ -510,14 +510,14 @@ impl App {
     pub fn attach_path(&mut self, path: &std::path::Path) {
         match std::fs::read(path) {
             Ok(bytes) if bytes.len() > MAX_ATTACHMENT_BYTES => {
-                self.toast(format!("File too large (max {} MB)", MAX_ATTACHMENT_BYTES / 1024 / 1024), true)
+                self.toast(format!("ไฟล์ใหญ่เกินไป (สูงสุด {} MB)", MAX_ATTACHMENT_BYTES / 1024 / 1024), true)
             }
             Ok(bytes) => {
-                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "ไฟล์".into());
                 self.pending_file = Some((name, bytes));
                 self.focus_input = true;
             }
-            Err(e) => self.toast(format!("Cannot read file: {e}"), true),
+            Err(_) => self.toast("ไม่สามารถอ่านไฟล์ได้", true),
         }
     }
 
@@ -561,7 +561,7 @@ impl App {
             ServerMsg::AuthError { message } => {
                 self.tokens.remove(&self.conn_key);
                 self.net = None;
-                self.auth_error = Some(message);
+                self.auth_error = Some(localize_server_msg(&message));
                 self.screen = Screen::Auth;
             }
             ServerMsg::Ready { servers, dms, users, presence, voice } => {
@@ -739,8 +739,8 @@ impl App {
                     }
                 }
             }
-            ServerMsg::Info { message } => self.toast(message, false),
-            ServerMsg::Error { message } => self.toast(message, true),
+            ServerMsg::Info { message } => self.toast(localize_server_msg(&message), false),
+            ServerMsg::Error { message } => self.toast(localize_server_msg(&message), true),
         }
     }
 
@@ -801,6 +801,52 @@ impl App {
                 self.mention_counts.remove(&c);
             }
         }
+    }
+}
+
+fn localize_server_msg(msg: &str) -> String {
+    match msg {
+        "Password changed" => "เปลี่ยนรหัสผ่านเรียบร้อยแล้ว".into(),
+        "Wrong username or password" => "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง".into(),
+        "That username is taken" => "ชื่อผู้ใช้นี้มีคนใช้งานแล้ว".into(),
+        "Username must be 2–32 characters" => "ชื่อผู้ใช้ต้องมีความยาว 2–32 ตัวอักษร".into(),
+        "Username cannot contain spaces, @ or #" => "ชื่อผู้ใช้ห้ามมีช่องว่าง, @ หรือ #".into(),
+        "Password must be at least 6 characters" => "รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร".into(),
+        "New password must be at least 6 characters" => "รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร".into(),
+        "Current password is incorrect" => "รหัสผ่านปัจจุบันไม่ถูกต้อง".into(),
+        "Session expired, please log in again" => "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่".into(),
+        "Not logged in" => "กรุณาเข้าสู่ระบบก่อน".into(),
+        "Channel not found" => "ไม่พบห้องนี้".into(),
+        "You are not a member of this server" => "คุณไม่ได้เป็นสมาชิกของเซิร์ฟเวอร์นี้".into(),
+        "No access" => "ไม่มีสิทธิ์เข้าถึง".into(),
+        "Cannot send text to a voice channel" => "ไม่สามารถส่งข้อความในห้องเสียงได้".into(),
+        "Message too long" => "ข้อความยาวเกินไป".into(),
+        "Message not found" => "ไม่พบข้อความนี้".into(),
+        "You can only edit your own messages" => "คุณสามารถแก้ไขได้เฉพาะข้อความของตัวเอง".into(),
+        "Message cannot be empty" => "ข้อความต้องไม่ว่างเปล่า".into(),
+        "You can only delete your own messages" => "คุณสามารถลบได้เฉพาะข้อความของตัวเอง".into(),
+        "Only admins can pin messages" => "เฉพาะผู้ดูแลเท่านั้นที่ปักหมุดข้อความได้".into(),
+        "Server name cannot be empty" => "กรุณากรอกชื่อเซิร์ฟเวอร์".into(),
+        "The owner can't leave — delete the server instead" => "เจ้าของไม่สามารถออกได้ กรุณาลบเซิร์ฟเวอร์แทน".into(),
+        "Invite is invalid or has expired" => "โค้ดเชิญไม่ถูกต้องหรือหมดอายุแล้ว".into(),
+        "You are banned from this server" => "คุณถูกแบนจากเซิร์ฟเวอร์นี้".into(),
+        "You are already a member of this server" => "คุณเป็นสมาชิกของเซิร์ฟเวอร์นี้อยู่แล้ว".into(),
+        "Channel name cannot be empty" => "กรุณากรอกชื่อห้อง".into(),
+        "Invalid channel type" => "ประเภทห้องไม่ถูกต้อง".into(),
+        "Cannot edit a DM" => "ไม่สามารถแก้ไขแชทส่วนตัวได้".into(),
+        "Cannot delete a DM" => "ไม่สามารถลบแชทส่วนตัวได้".into(),
+        "A server needs at least one text channel" => "เซิร์ฟเวอร์ต้องมีห้องข้อความอย่างน้อย 1 ห้อง".into(),
+        "Cannot change that role" => "ไม่สามารถเปลี่ยนบทบาทนี้ได้".into(),
+        "Not a member" => "ไม่ได้เป็นสมาชิก".into(),
+        "User not found" => "ไม่พบผู้ใช้นี้".into(),
+        "Not a voice channel" => "ไม่ใช่ห้องเสียง".into(),
+        "You can't remove someone with an equal or higher role" => "ไม่สามารถลบผู้ที่มีบทบาทเท่ากันหรือสูงกว่าได้".into(),
+        "Bad request" => "คำขอไม่ถูกต้อง".into(),
+        s if s.starts_with("File too large") => "ไฟล์มีขนาดใหญ่เกินไป".into(),
+        s if s.starts_with("Message too long") => "ข้อความยาวเกินไป".into(),
+        s if s.starts_with("You need the ") => "คุณไม่มีสิทธิ์ทำรายการนี้".into(),
+        s if s.starts_with("Server error:") => "เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง".into(),
+        other => other.to_string(),
     }
 }
 

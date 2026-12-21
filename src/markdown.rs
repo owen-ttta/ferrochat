@@ -52,10 +52,10 @@ pub fn render(ui: &mut egui::Ui, content: &str, ctx: &MentionCtx, size: f32) -> 
                 }
             }
             Frame::new()
-                .fill(BG_SERVERS)
-                .corner_radius(4)
-                .inner_margin(Margin::same(8))
-                .stroke(egui::Stroke::new(1.0_f32, BG_USERBAR))
+                .fill(BG_CODE)
+                .corner_radius(10)
+                .inner_margin(Margin::same(10))
+                .stroke(egui::Stroke::new(1.0_f32, GLASS_BORDER))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(code.trim_end()).monospace().size(size - 1.5).color(TEXT));

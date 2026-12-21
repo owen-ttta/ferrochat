@@ -24,11 +24,11 @@ pub enum Status {
 impl Status {
     pub fn label(self) -> &'static str {
         match self {
-            Status::Online => "Online",
-            Status::Idle => "Idle",
-            Status::Dnd => "Do Not Disturb",
-            Status::Invisible => "Invisible",
-            Status::Offline => "Offline",
+            Status::Online => "ออนไลน์",
+            Status::Idle => "ไม่อยู่",
+            Status::Dnd => "ห้ามรบกวน",
+            Status::Invisible => "ซ่อนตัว",
+            Status::Offline => "ออฟไลน์",
         }
     }
 }
@@ -50,9 +50,9 @@ impl Role {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Role::Owner => "Owner",
-            Role::Admin => "Admin",
-            Role::Member => "Member",
+            Role::Owner => "เจ้าของ",
+            Role::Admin => "ผู้ดูแล",
+            Role::Member => "สมาชิก",
         }
     }
 }

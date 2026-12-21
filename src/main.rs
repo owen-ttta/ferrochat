@@ -60,22 +60,37 @@ fn setup_fonts(ctx: &egui::Context) {
 
 fn setup_style(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
-    v.panel_fill = BG_CHAT;
-    v.window_fill = BG_CHAT;
-    v.extreme_bg_color = BG_SERVERS;
+    v.panel_fill = Color32::TRANSPARENT;
+    v.window_fill = BG_FLOAT;
+    v.extreme_bg_color = BG_INPUT;
+    v.faint_bg_color = BG_HOVER;
     v.override_text_color = Some(TEXT);
-    v.selection.bg_fill = ACCENT.gamma_multiply(0.6);
+    v.selection.bg_fill = ACCENT.gamma_multiply(0.45);
+    v.selection.stroke = Stroke::new(1.0, ACCENT);
     v.hyperlink_color = LINK;
+    v.window_corner_radius = egui::CornerRadius::same(16);
+    v.window_stroke = Stroke::new(1.0, GLASS_BORDER_STRONG);
+    v.window_shadow = egui::Shadow { offset: [0, 12], blur: 32, spread: 2, color: Color32::from_black_alpha(140) };
+    v.menu_corner_radius = egui::CornerRadius::same(12);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, GLASS_BORDER);
+    v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(10);
     v.widgets.inactive.weak_bg_fill = BG_INPUT;
     v.widgets.inactive.bg_fill = BG_INPUT;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, GLASS_BORDER);
+    v.widgets.inactive.corner_radius = egui::CornerRadius::same(10);
     v.widgets.hovered.weak_bg_fill = BG_SELECTED;
-    v.widgets.active.weak_bg_fill = BG_SELECTED;
-    v.window_stroke = Stroke::NONE;
+    v.widgets.hovered.bg_fill = BG_SELECTED;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, GLASS_BORDER_STRONG);
+    v.widgets.hovered.corner_radius = egui::CornerRadius::same(10);
+    v.widgets.active.weak_bg_fill = ACCENT.gamma_multiply(0.35);
+    v.widgets.active.bg_fill = ACCENT.gamma_multiply(0.35);
+    v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
+    v.widgets.active.corner_radius = egui::CornerRadius::same(10);
     ctx.set_visuals_of(egui::Theme::Dark, v);
     ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|s| {
-        s.spacing.item_spacing = vec2(8.0, 4.0);
-        s.spacing.button_padding = vec2(10.0, 4.0);
+        s.spacing.item_spacing = vec2(8.0, 5.0);
+        s.spacing.button_padding = vec2(12.0, 6.0);
     });
     let _ = Color32::WHITE;
 }
