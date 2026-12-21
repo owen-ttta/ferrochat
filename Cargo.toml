@@ -1,6 +1,6 @@
 [package]
 name = "ferrochat"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Discord-style chat app (servers, channels, realtime messages) written in Rust"
 
@@ -24,6 +24,18 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "5"
 anyhow = "1"
+argon2 = "0.5"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+epaint = { version = "0.38", features = ["color_fonts"] }  # color emoji (Apple Color Emoji)
+egui_extras = { version = "0.38", features = ["http", "image"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+cpal = "0.15"
+rfd = "0.15"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot", "eframe"] }
+egui_system_font_provider = "0.38"
 
 [profile.release]
 opt-level = 3

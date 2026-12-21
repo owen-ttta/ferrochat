@@ -5,13 +5,14 @@
     <key>CFBundleName</key><string>FerroChat</string>
     <key>CFBundleDisplayName</key><string>FerroChat</string>
     <key>CFBundleIdentifier</key><string>dev.ferrochat.app</string>
-    <key>CFBundleVersion</key><string>0.1.0</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>0.2.0</string>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
     <key>CFBundleExecutable</key><string>ferrochat</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>FerroChat ใช้ไมโครโฟนสำหรับห้องแชทเสียง (voice channels)</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
 </dict>
 </plist>

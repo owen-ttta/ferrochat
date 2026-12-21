@@ -1,0 +1,822 @@
+//! Application state, server-event handling and user actions.
+
+use crate::net::{self, NetClient, NetEvent, NetSender};
+use crate::voice::{self, Mixer, VoiceEngine};
+use eframe::egui;
+use ferrochat::protocol::*;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+#[derive(PartialEq, Clone, Copy)]
+pub enum Screen {
+    Auth,
+    Connecting,
+    Main,
+}
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub enum View {
+    Home,
+    Server(i64),
+}
+
+#[derive(Default)]
+pub struct ChannelMsgs {
+    pub list: Vec<ChatMessage>,
+    pub has_more: bool,
+    pub loading_older: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum EmojiTarget {
+    Input,
+    Reaction(i64),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum SettingsTab {
+    Profile,
+    Account,
+    Voice,
+}
+
+pub enum Modal {
+    AddServer,
+    CreateServer { name: String },
+    JoinServer { code: String },
+    CreateChannel { server_id: i64, name: String, topic: String, kind: ChannelKind },
+    EditChannel { channel_id: i64, name: String, topic: String },
+    ServerSettings { server_id: i64, name: String },
+    Invite { server_id: i64, code: Option<String> },
+    NewDm { filter: String },
+    Settings {
+        tab: SettingsTab,
+        display_name: String,
+        about: String,
+        custom_status: String,
+        color: u32,
+        old_pw: String,
+        new_pw: String,
+    },
+    Confirm { title: String, body: String, action: ClientMsg },
+}
+
+pub struct App {
+    pub rt: tokio::runtime::Runtime,
+    pub screen: Screen,
+
+    // auth form
+    pub register_mode: bool,
+    pub username: String,
+    pub password: String,
+    pub password2: String,
+    pub address: String,
+    pub host_server: bool,
+    pub hosting: Option<String>,
+    pub auth_error: Option<String>,
+    pub tokens: HashMap<String, String>,
+
+    // connection
+    pub net: Option<NetClient>,
+    pub connected: bool,
+    pub last_error: Option<String>,
+    pub http_base: String,
+    pub conn_key: String,
+
+    // voice
+    pub mixer: Arc<Mixer>,
+    pub voice: Option<VoiceEngine>,
+    pub voice_channel: Option<i64>,
+    pub muted: bool,
+    pub deafened: bool,
+
+    // data
+    pub me: Option<UserInfo>,
+    pub my_status: Status,
+    pub users: HashMap<UserId, UserInfo>,
+    pub presence: HashMap<UserId, Status>,
+    pub servers: Vec<ServerInfo>,
+    pub dms: Vec<DmInfo>,
+    pub voice_states: HashMap<i64, Vec<VoiceMember>>,
+    pub messages: HashMap<i64, ChannelMsgs>,
+    pub requested: HashSet<i64>,
+    pub unread: HashSet<i64>,
+    pub mention_counts: HashMap<i64, u32>,
+    pub typing: HashMap<i64, HashMap<UserId, Instant>>,
+    pub dm_last_activity: HashMap<i64, i64>,
+
+    // navigation
+    pub view: View,
+    pub last_channel: HashMap<i64, i64>,
+    pub last_dm: Option<i64>,
+    pub current_channel: Option<i64>,
+    pub show_members: bool,
+
+    // composer
+    pub input: String,
+    pub reply_to: Option<ChatMessage>,
+    pub pending_file: Option<(String, Vec<u8>)>,
+    pub editing: Option<(i64, String)>,
+    pub last_typing_sent: Option<Instant>,
+    pub emoji_picker: Option<EmojiTarget>,
+    pub emoji_pos: egui::Pos2,
+    pub server_menu_open: bool,
+    pub status_menu_open: bool,
+    pub focus_input: bool,
+
+    // overlays
+    pub modal: Option<Modal>,
+    pub pins: Option<(i64, Vec<ChatMessage>)>,
+    pub search_query: String,
+    pub search_results: Option<(String, Vec<ChatMessage>)>,
+    pub profile_popup: Option<(UserId, egui::Pos2)>,
+    pub toast: Option<(String, Instant, bool)>,
+    pub scroll_to_bottom: bool,
+    pub scroll_frames: u8,
+    pub window_focused: bool,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
+        let tokens: HashMap<String, String> =
+            get("tokens").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut app = Self {
+            rt: tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime"),
+            screen: Screen::Auth,
+            register_mode: false,
+            username: get("username").unwrap_or_default(),
+            password: String::new(),
+            password2: String::new(),
+            address: get("address").unwrap_or_else(|| format!("127.0.0.1:{DEFAULT_PORT}")),
+            host_server: get("host_server").map(|v| v == "true").unwrap_or(true),
+            hosting: None,
+            auth_error: None,
+            tokens,
+            net: None,
+            connected: false,
+            last_error: None,
+            http_base: String::new(),
+            conn_key: String::new(),
+            mixer: Arc::new(Mixer::default()),
+            voice: None,
+            voice_channel: None,
+            muted: false,
+            deafened: false,
+            me: None,
+            my_status: Status::Online,
+            users: HashMap::new(),
+            presence: HashMap::new(),
+            servers: vec![],
+            dms: vec![],
+            voice_states: HashMap::new(),
+            messages: HashMap::new(),
+            requested: HashSet::new(),
+            unread: HashSet::new(),
+            mention_counts: HashMap::new(),
+            typing: HashMap::new(),
+            dm_last_activity: HashMap::new(),
+            view: View::Home,
+            last_channel: HashMap::new(),
+            last_dm: None,
+            current_channel: None,
+            show_members: true,
+            input: String::new(),
+            reply_to: None,
+            pending_file: None,
+            editing: None,
+            last_typing_sent: None,
+            emoji_picker: None,
+            emoji_pos: egui::Pos2::ZERO,
+            server_menu_open: false,
+            status_menu_open: false,
+            focus_input: true,
+            modal: None,
+            pins: None,
+            search_query: String::new(),
+            search_results: None,
+            profile_popup: None,
+            toast: None,
+            scroll_to_bottom: true,
+            scroll_frames: 0,
+            window_focused: true,
+        };
+        // auto-login with a saved session
+        let key = app.connection_key();
+        if let Some(token) = app.tokens.get(&key).cloned() {
+            app.connect(&cc.egui_ctx, ClientMsg::Resume { token });
+        }
+        app
+    }
+
+    pub fn save(&self, storage: &mut dyn eframe::Storage) {
+        storage.set_string("username", self.username.clone());
+        storage.set_string("address", self.address.clone());
+        storage.set_string("host_server", self.host_server.to_string());
+        storage.set_string("tokens", serde_json::to_string(&self.tokens).unwrap_or_default());
+    }
+
+    fn connection_key(&self) -> String {
+        if self.host_server {
+            format!("local:{DEFAULT_PORT}")
+        } else {
+            net::normalize_url(&self.address, DEFAULT_PORT).0
+        }
+    }
+
+    pub fn sender(&self) -> Option<NetSender> {
+        self.net.as_ref().map(|n| n.tx.clone())
+    }
+
+    pub fn send(&self, m: ClientMsg) {
+        if let Some(n) = &self.net {
+            n.tx.send(m);
+        }
+    }
+
+    pub fn toast(&mut self, msg: impl Into<String>, error: bool) {
+        self.toast = Some((msg.into(), Instant::now(), error));
+    }
+
+    // ------------------------------------------------------------ connection
+
+    pub fn connect(&mut self, ctx: &egui::Context, auth: ClientMsg) {
+        let (mut url, mut http) = net::normalize_url(&self.address, DEFAULT_PORT);
+        if self.host_server {
+            if self.hosting.is_none() {
+                let addr = std::net::SocketAddr::from(([0, 0, 0, 0], DEFAULT_PORT));
+                let dir = ferrochat::server::default_data_dir();
+                self.rt.spawn(async move {
+                    if let Err(e) = ferrochat::server::run(addr, &dir).await {
+                        eprintln!("server error: {e}");
+                    }
+                });
+                let ip = net::local_ip().unwrap_or_else(|| "127.0.0.1".into());
+                self.hosting = Some(format!("{ip}:{DEFAULT_PORT}"));
+            }
+            url = format!("ws://127.0.0.1:{DEFAULT_PORT}/ws");
+            http = format!("http://127.0.0.1:{DEFAULT_PORT}");
+        }
+        self.conn_key = self.connection_key();
+        self.http_base = http;
+        self.net = Some(NetClient::start(&self.rt, url, auth, self.mixer.clone(), ctx.clone()));
+        self.screen = Screen::Connecting;
+        self.auth_error = None;
+    }
+
+    pub fn submit_auth(&mut self, ctx: &egui::Context) {
+        let username = self.username.trim().to_string();
+        if username.is_empty() || self.password.is_empty() {
+            self.auth_error = Some("กรอกชื่อผู้ใช้และรหัสผ่าน / Enter username and password".into());
+            return;
+        }
+        let msg = if self.register_mode {
+            if self.password != self.password2 {
+                self.auth_error = Some("รหัสผ่านไม่ตรงกัน / Passwords do not match".into());
+                return;
+            }
+            ClientMsg::Register { username, password: self.password.clone() }
+        } else {
+            ClientMsg::Login { username, password: self.password.clone() }
+        };
+        self.connect(ctx, msg);
+    }
+
+    pub fn logout(&mut self) {
+        self.leave_voice();
+        self.tokens.remove(&self.conn_key);
+        self.net = None;
+        self.connected = false;
+        self.me = None;
+        self.servers.clear();
+        self.dms.clear();
+        self.messages.clear();
+        self.requested.clear();
+        self.unread.clear();
+        self.mention_counts.clear();
+        self.users.clear();
+        self.presence.clear();
+        self.current_channel = None;
+        self.view = View::Home;
+        self.modal = None;
+        self.password.clear();
+        self.password2.clear();
+        self.screen = Screen::Auth;
+    }
+
+    // ------------------------------------------------------------ lookups
+
+    pub fn my_id(&self) -> UserId {
+        self.me.as_ref().map(|m| m.id).unwrap_or(-1)
+    }
+
+    pub fn user_name(&self, id: UserId) -> String {
+        self.users
+            .get(&id)
+            .map(|u| if u.display_name.is_empty() { u.username.clone() } else { u.display_name.clone() })
+            .unwrap_or_else(|| "Unknown".into())
+    }
+
+    pub fn user_color(&self, id: UserId) -> u32 {
+        self.users.get(&id).map(|u| u.color).unwrap_or(0)
+    }
+
+    pub fn status_of(&self, id: UserId) -> Status {
+        if id == self.my_id() {
+            return if self.connected { self.my_status } else { Status::Offline };
+        }
+        self.presence.get(&id).copied().unwrap_or(Status::Offline)
+    }
+
+    pub fn server(&self, id: i64) -> Option<&ServerInfo> {
+        self.servers.iter().find(|s| s.id == id)
+    }
+
+    pub fn channel(&self, id: i64) -> Option<&ChannelInfo> {
+        self.servers.iter().flat_map(|s| s.channels.iter()).find(|c| c.id == id)
+    }
+
+    pub fn dm(&self, channel_id: i64) -> Option<&DmInfo> {
+        self.dms.iter().find(|d| d.channel_id == channel_id)
+    }
+
+    pub fn dm_partner(&self, dm: &DmInfo) -> UserId {
+        let me = self.my_id();
+        dm.user_ids.iter().copied().find(|u| *u != me).unwrap_or(me)
+    }
+
+    pub fn my_role(&self, server_id: i64) -> Option<Role> {
+        let me = self.my_id();
+        self.server(server_id)?.members.iter().find(|m| m.user_id == me).map(|m| m.role)
+    }
+
+    pub fn role_in(&self, server_id: i64, user: UserId) -> Option<Role> {
+        self.server(server_id)?.members.iter().find(|m| m.user_id == user).map(|m| m.role)
+    }
+
+    pub fn current_server_id(&self) -> Option<i64> {
+        match self.view {
+            View::Server(id) => Some(id),
+            View::Home => None,
+        }
+    }
+
+    pub fn channel_title(&self, id: i64) -> String {
+        if let Some(c) = self.channel(id) {
+            return format!("#{}", c.name);
+        }
+        if let Some(dm) = self.dm(id) {
+            return format!("@{}", self.user_name(self.dm_partner(dm)));
+        }
+        "unknown".into()
+    }
+
+    pub fn mention_map(&self) -> HashMap<String, (UserId, String)> {
+        self.users.values().map(|u| (u.username.to_lowercase(), (u.id, self.user_name(u.id)))).collect()
+    }
+
+    // ------------------------------------------------------------ navigation
+
+    pub fn open_channel(&mut self, id: i64) {
+        if self.channel(id).is_some_and(|c| c.kind == ChannelKind::Voice) {
+            self.join_voice(id);
+            return;
+        }
+        if self.current_channel != Some(id) {
+            self.editing = None;
+            self.reply_to = None;
+            self.pins = None;
+        }
+        self.current_channel = Some(id);
+        self.unread.remove(&id);
+        self.mention_counts.remove(&id);
+        self.scroll_to_bottom = true;
+        self.focus_input = true;
+        if let Some(c) = self.channel(id) {
+            if let Some(sid) = c.server_id {
+                self.last_channel.insert(sid, id);
+                self.view = View::Server(sid);
+            }
+        } else if self.dm(id).is_some() {
+            self.view = View::Home;
+            self.last_dm = Some(id);
+        }
+        if !self.requested.contains(&id) {
+            self.requested.insert(id);
+            self.send(ClientMsg::FetchHistory { channel_id: id, before: None });
+        }
+    }
+
+    pub fn open_server(&mut self, sid: i64) {
+        self.view = View::Server(sid);
+        self.search_results = None;
+        let target = self
+            .last_channel
+            .get(&sid)
+            .copied()
+            .filter(|c| self.channel(*c).is_some())
+            .or_else(|| {
+                self.server(sid)?.channels.iter().find(|c| c.kind == ChannelKind::Text).map(|c| c.id)
+            });
+        match target {
+            Some(c) => self.open_channel(c),
+            None => self.current_channel = None,
+        }
+    }
+
+    pub fn open_home(&mut self) {
+        self.view = View::Home;
+        self.search_results = None;
+        match self.last_dm.filter(|d| self.dm(*d).is_some()) {
+            Some(d) => self.open_channel(d),
+            None => self.current_channel = None,
+        }
+    }
+
+    pub fn load_older(&mut self, channel_id: i64) {
+        let Some(cm) = self.messages.get_mut(&channel_id) else { return };
+        if cm.loading_older || !cm.has_more {
+            return;
+        }
+        cm.loading_older = true;
+        let before = cm.list.first().map(|m| m.id);
+        self.send(ClientMsg::FetchHistory { channel_id, before });
+    }
+
+    // ------------------------------------------------------------ voice
+
+    pub fn join_voice(&mut self, channel_id: i64) {
+        if self.voice_channel == Some(channel_id) {
+            return;
+        }
+        let Some(sender) = self.sender() else { return };
+        self.send(ClientMsg::VoiceJoin { channel_id });
+        if self.voice.is_none() {
+            let engine = VoiceEngine::start(sender, self.mixer.clone());
+            if let Some(w) = &engine.warning {
+                self.toast(format!("Voice: {w}"), true);
+            }
+            self.voice = Some(engine);
+        }
+        self.voice_channel = Some(channel_id);
+        self.apply_voice_flags();
+    }
+
+    pub fn leave_voice(&mut self) {
+        if self.voice_channel.take().is_some() {
+            self.send(ClientMsg::VoiceLeave);
+        }
+        self.voice = None;
+        voice::stop(&self.mixer);
+    }
+
+    pub fn apply_voice_flags(&mut self) {
+        if let Some(v) = &self.voice {
+            v.ctl.muted.store(self.muted || self.deafened, Ordering::Relaxed);
+        }
+        self.mixer.deafened.store(self.deafened, Ordering::Relaxed);
+        if self.voice_channel.is_some() {
+            self.send(ClientMsg::VoiceState { muted: self.muted || self.deafened, deafened: self.deafened });
+        }
+    }
+
+    pub fn is_speaking(&self, uid: UserId) -> bool {
+        if uid == self.my_id() {
+            return self.voice.as_ref().is_some_and(|v| v.ctl.sending.load(Ordering::Relaxed));
+        }
+        self.mixer.is_speaking(uid)
+    }
+
+    // ------------------------------------------------------------ composer
+
+    pub fn send_current(&mut self) {
+        let Some(ch) = self.current_channel else { return };
+        let text = self.input.trim().to_string();
+        if text.is_empty() && self.pending_file.is_none() {
+            return;
+        }
+        let attachment = self.pending_file.take().map(|(filename, bytes)| {
+            use base64::Engine as _;
+            NewAttachment { filename, data: base64::engine::general_purpose::STANDARD.encode(bytes) }
+        });
+        let reply_to = self.reply_to.take().map(|m| m.id);
+        self.send(ClientMsg::SendMessage {
+            channel_id: ch,
+            content: text,
+            reply_to,
+            attachment,
+        });
+        self.input.clear();
+        self.last_typing_sent = None;
+        self.scroll_to_bottom = true;
+    }
+
+    pub fn attach_path(&mut self, path: &std::path::Path) {
+        match std::fs::read(path) {
+            Ok(bytes) if bytes.len() > MAX_ATTACHMENT_BYTES => {
+                self.toast(format!("File too large (max {} MB)", MAX_ATTACHMENT_BYTES / 1024 / 1024), true)
+            }
+            Ok(bytes) => {
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+                self.pending_file = Some((name, bytes));
+                self.focus_input = true;
+            }
+            Err(e) => self.toast(format!("Cannot read file: {e}"), true),
+        }
+    }
+
+    // ------------------------------------------------------------ events
+
+    pub fn handle_events(&mut self, ctx: &egui::Context) {
+        let Some(net) = &self.net else { return };
+        let events: Vec<NetEvent> = net.rx.try_iter().collect();
+        for ev in events {
+            match ev {
+                NetEvent::Connected => self.last_error = None,
+                NetEvent::Disconnected(reason) => {
+                    self.last_error = Some(reason);
+                    if self.connected {
+                        self.connected = false;
+                    }
+                    self.voice_states.clear();
+                }
+                NetEvent::Msg(m) => self.handle_server_msg(*m, ctx),
+            }
+        }
+    }
+
+    fn upsert_server(&mut self, server: ServerInfo) {
+        match self.servers.iter_mut().find(|s| s.id == server.id) {
+            Some(s) => *s = server,
+            None => self.servers.push(server),
+        }
+    }
+
+    fn handle_server_msg(&mut self, m: ServerMsg, ctx: &egui::Context) {
+        match m {
+            ServerMsg::AuthOk { token, me } => {
+                self.tokens.insert(self.conn_key.clone(), token);
+                self.username = me.username.clone();
+                self.password.clear();
+                self.password2.clear();
+                self.users.insert(me.id, me.clone());
+                self.me = Some(me);
+            }
+            ServerMsg::AuthError { message } => {
+                self.tokens.remove(&self.conn_key);
+                self.net = None;
+                self.auth_error = Some(message);
+                self.screen = Screen::Auth;
+            }
+            ServerMsg::Ready { servers, dms, users, presence, voice } => {
+                let first_ready = self.screen != Screen::Main;
+                self.connected = true;
+                self.screen = Screen::Main;
+                self.servers = servers;
+                self.dms = dms;
+                self.users = users.into_iter().map(|u| (u.id, u)).collect();
+                let presence: HashMap<UserId, Status> = presence.into_iter().collect();
+                if let Some(me) = &self.me {
+                    self.my_status = presence.get(&me.id).copied().unwrap_or(Status::Online);
+                }
+                self.presence = presence;
+                self.voice_states = voice.into_iter().collect();
+                // reload everything we had open
+                self.requested.clear();
+                self.messages.retain(|_, _| false);
+                if let Some(vc) = self.voice_channel {
+                    if self.channel(vc).is_some() {
+                        self.send(ClientMsg::VoiceJoin { channel_id: vc });
+                        let (m, d) = (self.muted, self.deafened);
+                        self.send(ClientMsg::VoiceState { muted: m || d, deafened: d });
+                    } else {
+                        self.leave_voice();
+                    }
+                }
+                if first_ready {
+                    match self.servers.first().map(|s| s.id) {
+                        Some(sid) => self.open_server(sid),
+                        None => self.open_home(),
+                    }
+                } else {
+                    match self.current_channel.filter(|c| self.channel(*c).is_some() || self.dm(*c).is_some()) {
+                        Some(c) => {
+                            self.current_channel = None;
+                            self.open_channel(c);
+                        }
+                        None => self.open_home(),
+                    }
+                }
+            }
+            ServerMsg::History { channel_id, before, messages, has_more } => {
+                let cm = self.messages.entry(channel_id).or_default();
+                if before.is_some() {
+                    let mut older = messages;
+                    older.append(&mut cm.list);
+                    cm.list = older;
+                } else {
+                    cm.list = messages;
+                    if Some(channel_id) == self.current_channel {
+                        self.scroll_to_bottom = true;
+                    }
+                }
+                cm.has_more = has_more;
+                cm.loading_older = false;
+                if let Some(last) = cm.list.last() {
+                    self.dm_last_activity.insert(channel_id, last.timestamp);
+                }
+            }
+            ServerMsg::NewMessage { message } => self.on_new_message(message, ctx),
+            ServerMsg::MessageUpdated { message } => {
+                if let Some(cm) = self.messages.get_mut(&message.channel_id) {
+                    if let Some(m) = cm.list.iter_mut().find(|m| m.id == message.id) {
+                        *m = message.clone();
+                    }
+                    for m in cm.list.iter_mut() {
+                        if let Some(r) = &mut m.reply_to {
+                            if r.id == message.id {
+                                r.content = message.content.chars().take(120).collect();
+                            }
+                        }
+                    }
+                }
+                if let Some((cid, pins)) = &mut self.pins {
+                    if *cid == message.channel_id {
+                        pins.retain(|p| p.id != message.id);
+                        if message.pinned {
+                            pins.insert(0, message);
+                            pins.sort_by_key(|p| -p.id);
+                        }
+                    }
+                }
+            }
+            ServerMsg::MessageDeleted { channel_id, message_id } => {
+                if let Some(cm) = self.messages.get_mut(&channel_id) {
+                    cm.list.retain(|m| m.id != message_id);
+                }
+                if let Some((_, pins)) = &mut self.pins {
+                    pins.retain(|p| p.id != message_id);
+                }
+                if self.reply_to.as_ref().is_some_and(|r| r.id == message_id) {
+                    self.reply_to = None;
+                }
+            }
+            ServerMsg::Pins { channel_id, messages } => self.pins = Some((channel_id, messages)),
+            ServerMsg::SearchResults { query, messages } => self.search_results = Some((query, messages)),
+            ServerMsg::Typing { channel_id, user_id } => {
+                self.typing.entry(channel_id).or_default().insert(user_id, Instant::now());
+            }
+            ServerMsg::ServerUpdated { server } => {
+                let sid = server.id;
+                let is_new = self.server(sid).is_none();
+                self.upsert_server(server);
+                if is_new {
+                    self.open_server(sid);
+                } else if let Some(c) = self.current_channel {
+                    // our channel was deleted
+                    if self.current_server_id() == Some(sid) && self.channel(c).is_none() {
+                        self.open_server(sid);
+                    }
+                }
+                if let Some(vc) = self.voice_channel {
+                    if self.channel(vc).is_none() {
+                        self.leave_voice();
+                    }
+                }
+            }
+            ServerMsg::ServerRemoved { server_id } => {
+                let channels: Vec<i64> =
+                    self.server(server_id).map(|s| s.channels.iter().map(|c| c.id).collect()).unwrap_or_default();
+                self.servers.retain(|s| s.id != server_id);
+                if self.voice_channel.is_some_and(|v| channels.contains(&v)) {
+                    self.leave_voice();
+                }
+                if self.view == View::Server(server_id) {
+                    self.open_home();
+                }
+            }
+            ServerMsg::InviteCreated { server_id, code } => {
+                if let Some(Modal::Invite { server_id: s, code: c }) = &mut self.modal {
+                    if *s == server_id {
+                        *c = Some(code);
+                    }
+                }
+            }
+            ServerMsg::DmOpened { dm, focus } => {
+                let id = dm.channel_id;
+                if self.dm(id).is_none() {
+                    self.dms.push(dm);
+                }
+                self.dm_last_activity.entry(id).or_insert(db_now());
+                if focus {
+                    self.view = View::Home;
+                    self.open_channel(id);
+                }
+            }
+            ServerMsg::UserUpdated { user } => {
+                if self.me.as_ref().is_some_and(|m| m.id == user.id) {
+                    self.me = Some(user.clone());
+                }
+                self.users.insert(user.id, user);
+            }
+            ServerMsg::Presence { user_id, status } => {
+                if user_id == self.my_id() {
+                    // we know our own preference; others see Offline when invisible
+                    return;
+                }
+                if status == Status::Offline {
+                    self.presence.remove(&user_id);
+                } else {
+                    self.presence.insert(user_id, status);
+                }
+            }
+            ServerMsg::VoiceStates { voice } => {
+                self.voice_states = voice.into_iter().collect();
+                // if the server dropped us (kicked / channel deleted), stop audio
+                if let Some(vc) = self.voice_channel {
+                    let me = self.my_id();
+                    let still = self.voice_states.get(&vc).is_some_and(|v| v.iter().any(|x| x.user_id == me));
+                    if !still && self.connected {
+                        self.voice_channel = None;
+                        self.voice = None;
+                        voice::stop(&self.mixer);
+                    }
+                }
+            }
+            ServerMsg::Info { message } => self.toast(message, false),
+            ServerMsg::Error { message } => self.toast(message, true),
+        }
+    }
+
+    fn on_new_message(&mut self, message: ChatMessage, ctx: &egui::Context) {
+        let ch = message.channel_id;
+        let me = self.my_id();
+        if let Some(t) = self.typing.get_mut(&ch) {
+            t.remove(&message.author_id);
+        }
+        self.dm_last_activity.insert(ch, message.timestamp);
+        let viewing = Some(ch) == self.current_channel && self.window_focused;
+        let is_dm = self.dm(ch).is_some();
+        let mentioned = self.me.as_ref().is_some_and(|u| crate::markdown::mentions(&message.content, &u.username))
+            || message.reply_to.as_ref().is_some_and(|r| r.author_id == me);
+        if message.author_id != me {
+            if !viewing {
+                self.unread.insert(ch);
+                if is_dm || mentioned {
+                    *self.mention_counts.entry(ch).or_insert(0) += 1;
+                }
+            }
+            if (is_dm || mentioned) && !viewing && self.my_status != Status::Dnd {
+                let title = if is_dm {
+                    self.user_name(message.author_id)
+                } else {
+                    format!("{} ({})", self.user_name(message.author_id), self.channel_title(ch))
+                };
+                let body = if message.content.is_empty() {
+                    message.attachment.as_ref().map(|a| format!("📎 {}", a.filename)).unwrap_or_default()
+                } else {
+                    message.content.clone()
+                };
+                notify(&title, &body);
+            }
+        } else if Some(ch) == self.current_channel {
+            self.scroll_to_bottom = true;
+        }
+        if Some(ch) == self.current_channel {
+            self.scroll_to_bottom = true;
+        }
+        if let Some(cm) = self.messages.get_mut(&ch) {
+            cm.list.push(message);
+        }
+        ctx.request_repaint();
+    }
+
+    pub fn tick(&mut self) {
+        let now = Instant::now();
+        for t in self.typing.values_mut() {
+            t.retain(|_, at| now.duration_since(*at) < Duration::from_secs(5));
+        }
+        if self.toast.as_ref().is_some_and(|(_, at, _)| at.elapsed() > Duration::from_secs(4)) {
+            self.toast = None;
+        }
+        if self.window_focused {
+            if let Some(c) = self.current_channel {
+                self.unread.remove(&c);
+                self.mention_counts.remove(&c);
+            }
+        }
+    }
+}
+
+fn db_now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// macOS notification banner (best effort).
+pub fn notify(title: &str, body: &str) {
+    let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"").chars().take(200).collect::<String>();
+    let script = format!("display notification \"{}\" with title \"FerroChat\" subtitle \"{}\"", esc(body), esc(title));
+    let _ = std::process::Command::new("osascript").arg("-e").arg(script).spawn();
+}
