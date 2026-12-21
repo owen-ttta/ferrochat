@@ -175,8 +175,8 @@ impl App {
             username: get("username").unwrap_or_default(),
             password: String::new(),
             password2: String::new(),
-            address: get("address").unwrap_or_else(|| format!("127.0.0.1:{DEFAULT_PORT}")),
-            host_server: get("host_server").map(|v| v == "true").unwrap_or(true),
+            address: get("address").unwrap_or_else(|| DEFAULT_SERVER.to_string()),
+            host_server: get("host_server").map(|v| v == "true").unwrap_or(false),
             hosting: None,
             auth_error: None,
             tokens,
@@ -283,6 +283,8 @@ impl App {
             }
             url = format!("ws://127.0.0.1:{DEFAULT_PORT}/ws");
             http = format!("http://127.0.0.1:{DEFAULT_PORT}");
+        } else {
+            self.hosting = None;
         }
         self.conn_key = self.connection_key();
         self.http_base = http;

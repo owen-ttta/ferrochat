@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_PORT: u16 = 7878;
+pub const DEFAULT_SERVER: &str = "wss://ferrochat.owenx.shop";
 pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
 pub const HISTORY_PAGE: i64 = 50;
 

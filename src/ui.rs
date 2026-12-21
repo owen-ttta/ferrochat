@@ -151,7 +151,7 @@ impl App {
                     ui.add_space(10.0);
                     ui.add_enabled_ui(!self.host_server, |ui| {
                         field_label(ui, "SERVER ADDRESS");
-                        text_field(ui, &mut self.address, "192.168.1.10:7878", false);
+                        text_field(ui, &mut self.address, DEFAULT_SERVER, false);
                     });
                     ui.add_space(6.0);
                     ui.checkbox(

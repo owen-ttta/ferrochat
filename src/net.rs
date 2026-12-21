@@ -132,16 +132,18 @@ impl Drop for NetClient {
     }
 }
 
-/// Turn user input like "192.168.1.5", "host:7878" or "ws://host:7878/ws" into (ws_url, http_base).
+/// Turn user input like "wss://ferrochat.owenx.shop", "ferrochat.owenx.shop:443",
+/// "192.168.1.5", or "host:7878" into (ws_url, http_base).
 pub fn normalize_url(addr: &str, default_port: u16) -> (String, String) {
     let a = addr.trim().trim_end_matches('/');
-    let (secure, rest) = if let Some(r) = a.strip_prefix("wss://").or_else(|| a.strip_prefix("https://")) {
+    let (explicit_tls, rest) = if let Some(r) = a.strip_prefix("wss://").or_else(|| a.strip_prefix("https://")) {
         (true, r)
     } else {
         (false, a.trim_start_matches("ws://").trim_start_matches("http://"))
     };
     let host = rest.split('/').next().unwrap_or(rest);
-    let host_port = if host.contains(':') { host.to_string() } else { format!("{host}:{default_port}") };
+    let secure = explicit_tls || host.ends_with(":443");
+    let host_port = if host.contains(':') || secure { host.to_string() } else { format!("{host}:{default_port}") };
     let (ws, http) = if secure { ("wss", "https") } else { ("ws", "http") };
     (format!("{ws}://{host_port}/ws"), format!("{http}://{host_port}"))
 }
@@ -151,4 +153,33 @@ pub fn local_ip() -> Option<String> {
     let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     s.connect("8.8.8.8:80").ok()?;
     Some(s.local_addr().ok()?.ip().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_url_variants() {
+        assert_eq!(
+            normalize_url("wss://ferrochat.owenx.shop", 7878),
+            ("wss://ferrochat.owenx.shop/ws".into(), "https://ferrochat.owenx.shop".into())
+        );
+        assert_eq!(
+            normalize_url("https://ferrochat.owenx.shop/", 7878),
+            ("wss://ferrochat.owenx.shop/ws".into(), "https://ferrochat.owenx.shop".into())
+        );
+        assert_eq!(
+            normalize_url("ferrochat.owenx.shop:443", 7878),
+            ("wss://ferrochat.owenx.shop:443/ws".into(), "https://ferrochat.owenx.shop:443".into())
+        );
+        assert_eq!(
+            normalize_url("192.168.1.10", 7878),
+            ("ws://192.168.1.10:7878/ws".into(), "http://192.168.1.10:7878".into())
+        );
+        assert_eq!(
+            normalize_url("127.0.0.1:7878", 7878),
+            ("ws://127.0.0.1:7878/ws".into(), "http://127.0.0.1:7878".into())
+        );
+    }
 }
