@@ -6,6 +6,8 @@ Self-hosted, a single binary, no accounts on anyone else's cloud. One person tic
 
 [ภาษาไทยอยู่ด้านล่าง ⬇](#ภาษาไทย)
 
+> 🙌 **We're looking for contributors — beginners welcome!** See the [call for contributors](https://github.com/owen-ttta/ferrochat/discussions/13) · **กำลังหาคนมาร่วมพัฒนา มือใหม่ก็มาได้** → [อ่านรายละเอียด](https://github.com/owen-ttta/ferrochat/discussions/13)
+
 ![Server chat](docs/screenshots/02_server_chat.png)
 
 | Direct messages | Profiles & roles | Voice + pinned messages |
