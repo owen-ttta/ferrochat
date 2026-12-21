@@ -11,21 +11,21 @@ const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     )
 }
 
-// Real macOS Liquid Glass palette (ultra-clear frosted translucency)
+// iPhone / iOS-style Frosted Liquid Glass palette (creamy frosted blur, high legibility)
 pub const BG_CANVAS: Color32 = Color32::from_rgb(0x09, 0x0D, 0x18);
-pub const BG_SERVERS: Color32 = rgba(16, 20, 32, 68);
-pub const BG_SIDEBAR: Color32 = rgba(18, 22, 36, 56);
-pub const BG_CHAT: Color32 = rgba(12, 16, 28, 36);
-pub const BG_INPUT: Color32 = rgba(255, 255, 255, 26);
-pub const BG_USERBAR: Color32 = rgba(14, 18, 30, 82);
-pub const BG_HOVER: Color32 = rgba(255, 255, 255, 22);
-pub const BG_SELECTED: Color32 = rgba(255, 255, 255, 42);
-pub const BG_FLOAT: Color32 = rgba(18, 22, 36, 172);
-pub const BG_CODE: Color32 = rgba(10, 14, 24, 130);
+pub const BG_SERVERS: Color32 = rgba(18, 22, 34, 148);
+pub const BG_SIDEBAR: Color32 = rgba(22, 26, 40, 132);
+pub const BG_CHAT: Color32 = rgba(16, 20, 32, 112);
+pub const BG_INPUT: Color32 = rgba(255, 255, 255, 28);
+pub const BG_USERBAR: Color32 = rgba(16, 20, 32, 160);
+pub const BG_HOVER: Color32 = rgba(255, 255, 255, 24);
+pub const BG_SELECTED: Color32 = rgba(255, 255, 255, 44);
+pub const BG_FLOAT: Color32 = rgba(20, 24, 38, 212);
+pub const BG_CODE: Color32 = rgba(10, 14, 24, 165);
 pub const GLASS_RING: Color32 = Color32::from_rgb(0x18, 0x20, 0x32);
-pub const GLASS_BORDER: Color32 = rgba(255, 255, 255, 46);
-pub const GLASS_BORDER_STRONG: Color32 = rgba(255, 255, 255, 82);
-pub const GLASS_SCRIM: Color32 = rgba(6, 10, 20, 96);
+pub const GLASS_BORDER: Color32 = rgba(255, 255, 255, 50);
+pub const GLASS_BORDER_STRONG: Color32 = rgba(255, 255, 255, 86);
+pub const GLASS_SCRIM: Color32 = rgba(8, 10, 18, 128);
 
 pub const TEXT: Color32 = Color32::from_rgb(0xF1, 0xF5, 0xF9);
 pub const TEXT_BRIGHT: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
@@ -60,11 +60,9 @@ pub const ACCENT_PRESETS: [(&str, u32); 6] = [
 /// On non-macOS or headless tests, paint a soft ambient aurora canvas fallback.
 pub fn paint_glass_backdrop_with(p: &egui::Painter, rect: Rect, intensity: f32, accent: Color32) {
     if cfg!(target_os = "macos") && !cfg!(test) {
-        // Ultra-subtle ambient tint only (real macOS Liquid Glass blurs the desktop behind!)
-        let k = ((intensity - 0.3).max(0.0) * 0.08).min(0.14);
-        if k > 0.005 {
-            p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(12, 16, 28, (k * 255.0) as u8));
-        }
+        // Gentle iPhone-style dark frosted veil over native Liquid Glass blur
+        let a = (52.0 * intensity.clamp(0.25, 1.6)).clamp(12.0, 110.0) as u8;
+        p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(14, 18, 30, a));
         return;
     }
     p.rect_filled(rect, 0.0, BG_CANVAS);

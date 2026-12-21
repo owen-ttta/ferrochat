@@ -129,14 +129,17 @@ fn main() -> eframe::Result<()> {
                     apply_liquid_glass, apply_vibrancy, LiquidGlassOptions, NSGlassEffectViewStyle,
                     NSVisualEffectMaterial, NSVisualEffectState,
                 };
-                // macOS 26+ native Liquid Glass (NSGlassEffectView), falling back to frosted vibrancy on older macOS.
-                let opts = LiquidGlassOptions::new(NSGlassEffectViewStyle::Clear).radius(18.0).interactive(true);
+                // macOS 26+ native Liquid Glass (Regular frosted style like iOS/iPhone), falling back to HudWindow vibrancy.
+                let opts = LiquidGlassOptions::new(NSGlassEffectViewStyle::Regular)
+                    .tint_color((16, 20, 32, 105))
+                    .radius(20.0)
+                    .interactive(true);
                 if apply_liquid_glass(cc, opts).is_err() {
                     let _ = apply_vibrancy(
                         cc,
                         NSVisualEffectMaterial::HudWindow,
                         Some(NSVisualEffectState::Active),
-                        Some(18.0),
+                        Some(20.0),
                     );
                 }
             }
