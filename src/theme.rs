@@ -11,32 +11,37 @@ const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     )
 }
 
-// Deep Liquid Glass palette (macOS dark frosted glass)
+// Real macOS Liquid Glass palette (ultra-clear frosted translucency)
 pub const BG_CANVAS: Color32 = Color32::from_rgb(0x09, 0x0D, 0x18);
-pub const BG_SERVERS: Color32 = rgba(15, 20, 36, 195);
-pub const BG_SIDEBAR: Color32 = rgba(20, 27, 46, 172);
-pub const BG_CHAT: Color32 = rgba(16, 22, 38, 145);
-pub const BG_INPUT: Color32 = rgba(255, 255, 255, 18);
-pub const BG_USERBAR: Color32 = rgba(12, 17, 30, 208);
-pub const BG_HOVER: Color32 = rgba(255, 255, 255, 15);
-pub const BG_SELECTED: Color32 = rgba(255, 255, 255, 28);
-pub const BG_FLOAT: Color32 = rgba(17, 23, 40, 235);
-pub const BG_CODE: Color32 = rgba(10, 14, 24, 195);
-pub const GLASS_RING: Color32 = Color32::from_rgb(0x14, 0x1B, 0x2E);
-pub const GLASS_BORDER: Color32 = rgba(255, 255, 255, 26);
-pub const GLASS_BORDER_STRONG: Color32 = rgba(255, 255, 255, 44);
-pub const GLASS_SCRIM: Color32 = rgba(4, 7, 16, 175);
+pub const BG_SERVERS: Color32 = rgba(16, 20, 32, 68);
+pub const BG_SIDEBAR: Color32 = rgba(18, 22, 36, 56);
+pub const BG_CHAT: Color32 = rgba(12, 16, 28, 36);
+pub const BG_INPUT: Color32 = rgba(255, 255, 255, 26);
+pub const BG_USERBAR: Color32 = rgba(14, 18, 30, 82);
+pub const BG_HOVER: Color32 = rgba(255, 255, 255, 22);
+pub const BG_SELECTED: Color32 = rgba(255, 255, 255, 42);
+pub const BG_FLOAT: Color32 = rgba(18, 22, 36, 172);
+pub const BG_CODE: Color32 = rgba(10, 14, 24, 130);
+pub const GLASS_RING: Color32 = Color32::from_rgb(0x18, 0x20, 0x32);
+pub const GLASS_BORDER: Color32 = rgba(255, 255, 255, 46);
+pub const GLASS_BORDER_STRONG: Color32 = rgba(255, 255, 255, 82);
+pub const GLASS_SCRIM: Color32 = rgba(6, 10, 20, 96);
 
-pub const TEXT: Color32 = Color32::from_rgb(0xE4, 0xEA, 0xF5);
-pub const TEXT_BRIGHT: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
-pub const MUTED: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
+pub const TEXT: Color32 = Color32::from_rgb(0xF1, 0xF5, 0xF9);
+pub const TEXT_BRIGHT: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+pub const MUTED: Color32 = Color32::from_rgb(0xCB, 0xD5, 0xE1);
 pub const ACCENT: Color32 = Color32::from_rgb(0x5E, 0x8B, 0xFF); // luminous glass blue-indigo
 pub const GREEN: Color32 = Color32::from_rgb(0x34, 0xD3, 0x99);
 pub const YELLOW: Color32 = Color32::from_rgb(0xFB, 0xBF, 0x24);
 pub const RED: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
-pub const LINK: Color32 = Color32::from_rgb(0x60, 0xA5, 0xFA);
-pub const MENTION_BG: Color32 = rgba(251, 191, 36, 28);
+pub const LINK: Color32 = Color32::from_rgb(0x7D, 0xC4, 0xFF);
+pub const MENTION_BG: Color32 = rgba(251, 191, 36, 38);
 pub const MENTION_BAR: Color32 = Color32::from_rgb(0xFB, 0xBF, 0x24);
+
+/// Scale a translucent glass fill by the user's glass opacity setting.
+pub fn glass_tint(c: Color32, opacity: f32) -> Color32 {
+    c.gamma_multiply(opacity.clamp(0.25, 1.8))
+}
 
 pub const PROFILE_COLORS: [u32; 10] =
     [0x5E8BFF, 0xF472B6, 0x34D399, 0xFBBF24, 0xF87171, 0x2DD4BF, 0xA78BFA, 0xFB923C, 0x60A5FA, 0xE879F9];
@@ -50,8 +55,18 @@ pub const ACCENT_PRESETS: [(&str, u32); 6] = [
     ("ฟ้าไซแอน", 0x0EA5E9),
 ];
 
-/// Paint a silky-smooth GPU-interpolated ambient glass backdrop with soft aurora glows.
+/// Paint window backdrop: on macOS native desktop keep it completely transparent so real
+/// NSGlassEffectView / NSVisualEffectView Liquid Glass shines right through!
+/// On non-macOS or headless tests, paint a soft ambient aurora canvas fallback.
 pub fn paint_glass_backdrop_with(p: &egui::Painter, rect: Rect, intensity: f32, accent: Color32) {
+    if cfg!(target_os = "macos") && !cfg!(test) {
+        // Ultra-subtle ambient tint only (real macOS Liquid Glass blurs the desktop behind!)
+        let k = ((intensity - 0.3).max(0.0) * 0.08).min(0.14);
+        if k > 0.005 {
+            p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(12, 16, 28, (k * 255.0) as u8));
+        }
+        return;
+    }
     p.rect_filled(rect, 0.0, BG_CANVAS);
     let k = intensity.clamp(0.2, 1.8);
     let glows = [

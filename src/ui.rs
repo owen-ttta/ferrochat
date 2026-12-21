@@ -215,6 +215,31 @@ impl App {
             }
         }
 
+        // Seamless macOS transparent titlebar drag strip (keeps traffic-light buttons clear of panels)
+        if cfg!(target_os = "macos") && !cfg!(test) {
+            egui::Panel::top("macos_titlebar").exact_size(28.0).show_separator_line(false).frame(Frame::NONE).show(
+                ui,
+                |ui| {
+                    let rect = ui.max_rect();
+                    let resp = ui.interact(rect, Id::unique("titlebar_drag"), Sense::click_and_drag());
+                    if resp.drag_started_by(egui::PointerButton::Primary) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                    if resp.double_clicked() {
+                        let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+                    }
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        "Kora",
+                        FontId::new(12.5, bold()),
+                        MUTED.gamma_multiply(0.85),
+                    );
+                },
+            );
+        }
+
         match self.screen {
             Screen::Auth => self.auth_screen(ui),
             Screen::Connecting => self.connecting_screen(ui),
@@ -438,14 +463,15 @@ impl App {
             }
         }
 
+        let k = self.settings.glass_intensity;
         egui::Panel::left("guilds")
             .exact_size(78.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(glass_frame(BG_SERVERS, 16, Margin::symmetric(0, 12)).outer_margin(Margin {
+            .frame(glass_frame(glass_tint(BG_SERVERS, k), 16, Margin::symmetric(0, 12)).outer_margin(Margin {
                 left: 8,
                 right: 4,
-                top: 8,
+                top: 6,
                 bottom: 8,
             }))
             .show(ui, |ui| self.guild_bar(ui));
@@ -454,10 +480,10 @@ impl App {
             .exact_size(248.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(glass_frame(BG_SIDEBAR, 16, Margin::same(0)).outer_margin(Margin {
+            .frame(glass_frame(glass_tint(BG_SIDEBAR, k), 16, Margin::same(0)).outer_margin(Margin {
                 left: 4,
                 right: 4,
-                top: 8,
+                top: 6,
                 bottom: 8,
             }))
             .show(ui, |ui| self.sidebar(ui));
@@ -469,10 +495,10 @@ impl App {
                 .exact_size(if self.search_results.is_some() { 368.0 } else { 268.0 })
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(glass_frame(BG_SIDEBAR, 16, Margin::symmetric(10, 12)).outer_margin(Margin {
+                .frame(glass_frame(glass_tint(BG_SIDEBAR, k), 16, Margin::symmetric(10, 12)).outer_margin(Margin {
                     left: 4,
                     right: 8,
-                    top: 8,
+                    top: 6,
                     bottom: 8,
                 }))
                 .show(ui, |ui| {
@@ -491,10 +517,10 @@ impl App {
             egui::Panel::top("chat_header")
                 .exact_size(56.0)
                 .show_separator_line(false)
-                .frame(glass_frame(BG_SIDEBAR, 14, Margin::symmetric(16, 0)).outer_margin(Margin {
+                .frame(glass_frame(glass_tint(BG_SIDEBAR, k), 14, Margin::symmetric(16, 0)).outer_margin(Margin {
                     left: 4,
                     right: right_margin,
-                    top: 8,
+                    top: 6,
                     bottom: 4,
                 }))
                 .show(ui, |ui| self.chat_header(ui, ch));
@@ -510,7 +536,7 @@ impl App {
                 )
                 .show(ui, |ui| self.composer(ui, ch));
             egui::CentralPanel::default()
-                .frame(glass_frame(BG_CHAT, 16, Margin::same(0)).outer_margin(Margin {
+                .frame(glass_frame(glass_tint(BG_CHAT, k), 16, Margin::same(0)).outer_margin(Margin {
                     left: 4,
                     right: right_margin,
                     top: 4,
@@ -519,10 +545,10 @@ impl App {
                 .show(ui, |ui| self.message_list(ui, ch));
         } else {
             egui::CentralPanel::default()
-                .frame(glass_frame(BG_CHAT, 16, Margin::same(24)).outer_margin(Margin {
+                .frame(glass_frame(glass_tint(BG_CHAT, k), 16, Margin::same(24)).outer_margin(Margin {
                     left: 4,
                     right: right_margin,
-                    top: 8,
+                    top: 6,
                     bottom: 8,
                 }))
                 .show(ui, |ui| self.people_page(ui));
@@ -3113,9 +3139,9 @@ impl App {
                                                 }
                                             });
                                             ui.add_space(12.0);
-                                            field_label(ui, "ความเข้มแสงพื้นหลังกระจก (Glass Glow)");
+                                            field_label(ui, "ความทึบของกระจก (Glass Opacity)");
                                             ui.add(
-                                                egui::Slider::new(&mut self.settings.glass_intensity, 0.3..=1.6)
+                                                egui::Slider::new(&mut self.settings.glass_intensity, 0.25..=1.6)
                                                     .show_value(true)
                                                     .fixed_decimals(2),
                                             );

@@ -17,6 +17,10 @@ impl eframe::App for FerroChat {
         self.0.ui_root(ui);
     }
 
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        egui::Rgba::TRANSPARENT.to_array()
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.0.save(storage);
     }
@@ -108,13 +112,34 @@ fn main() -> eframe::Result<()> {
             .with_title("Kora")
             .with_inner_size([1320.0, 820.0])
             .with_min_inner_size([960.0, 600.0])
-            .with_drag_and_drop(true),
+            .with_drag_and_drop(true)
+            .with_transparent(true)
+            .with_fullsize_content_view(true)
+            .with_title_shown(false)
+            .with_titlebar_shown(false),
         ..Default::default()
     };
     eframe::run_native(
         "Kora",
         options,
         Box::new(|cc| {
+            #[cfg(target_os = "macos")]
+            {
+                use window_vibrancy::{
+                    apply_liquid_glass, apply_vibrancy, LiquidGlassOptions, NSGlassEffectViewStyle,
+                    NSVisualEffectMaterial, NSVisualEffectState,
+                };
+                // macOS 26+ native Liquid Glass (NSGlassEffectView), falling back to frosted vibrancy on older macOS.
+                let opts = LiquidGlassOptions::new(NSGlassEffectViewStyle::Clear).radius(18.0).interactive(true);
+                if apply_liquid_glass(cc, opts).is_err() {
+                    let _ = apply_vibrancy(
+                        cc,
+                        NSVisualEffectMaterial::HudWindow,
+                        Some(NSVisualEffectState::Active),
+                        Some(18.0),
+                    );
+                }
+            }
             setup_fonts(&cc.egui_ctx);
             setup_style(&cc.egui_ctx);
             egui_extras::install_image_loaders(&cc.egui_ctx);
