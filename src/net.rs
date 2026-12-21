@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::Message;
 pub enum NetEvent {
     Connected,
     Msg(Box<ServerMsg>),
-    Disconnected(String),
+    Disconnected,
 }
 
 pub enum Outgoing {
@@ -68,7 +68,7 @@ impl NetClient {
                         let _ = ev_tx.send(NetEvent::Connected);
                         ctx.request_repaint();
                         // drop stale voice frames queued while disconnected
-                        let reason = loop {
+                        loop {
                             tokio::select! {
                                 out = out_rx.recv() => {
                                     let r = match out {
@@ -76,21 +76,18 @@ impl NetClient {
                                         Some(Outgoing::Voice(b)) => sink.send(Message::Binary(b)).await,
                                         None => return, // UI dropped the client
                                     };
-                                    if let Err(e) = r { break e.to_string(); }
+                                    if r.is_err() { break; }
                                 }
                                 inc = stream.next() => match inc {
                                     Some(Ok(Message::Text(t))) => {
-                                        match serde_json::from_str::<ServerMsg>(&t) {
-                                            Ok(m) => {
-                                                if let ServerMsg::AuthOk { token, .. } = &m {
-                                                    *auth.lock().unwrap() = ClientMsg::Resume { token: token.clone() };
-                                                }
-                                                let fatal = matches!(m, ServerMsg::AuthError { .. });
-                                                if ev_tx.send(NetEvent::Msg(Box::new(m))).is_err() { return; }
-                                                ctx.request_repaint();
-                                                if fatal { return; }
+                                        if let Ok(m) = serde_json::from_str::<ServerMsg>(&t) {
+                                            if let ServerMsg::AuthOk { token, .. } = &m {
+                                                *auth.lock().unwrap() = ClientMsg::Resume { token: token.clone() };
                                             }
-                                            Err(e) => eprintln!("bad server message: {e}"),
+                                            let fatal = matches!(m, ServerMsg::AuthError { .. });
+                                            if ev_tx.send(NetEvent::Msg(Box::new(m))).is_err() { return; }
+                                            ctx.request_repaint();
+                                            if fatal { return; }
                                         }
                                     }
                                     Some(Ok(Message::Binary(b))) => {
@@ -99,17 +96,16 @@ impl NetClient {
                                             mixer.push(uid, &b[8..]);
                                         }
                                     }
-                                    Some(Ok(Message::Close(_))) | None => break "Connection closed".to_string(),
+                                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                                     Some(Ok(_)) => {}
-                                    Some(Err(e)) => break e.to_string(),
                                 },
                             }
-                        };
-                        let _ = ev_tx.send(NetEvent::Disconnected(reason));
+                        }
+                        let _ = ev_tx.send(NetEvent::Disconnected);
                         ctx.request_repaint();
                     }
-                    Err(e) => {
-                        let _ = ev_tx.send(NetEvent::Disconnected(e.to_string()));
+                    Err(_) => {
+                        let _ = ev_tx.send(NetEvent::Disconnected);
                         ctx.request_repaint();
                     }
                 }
@@ -146,13 +142,6 @@ pub fn normalize_url(addr: &str, default_port: u16) -> (String, String) {
     let host_port = if host.contains(':') || secure { host.to_string() } else { format!("{host}:{default_port}") };
     let (ws, http) = if secure { ("wss", "https") } else { ("ws", "http") };
     (format!("{ws}://{host_port}/ws"), format!("{http}://{host_port}"))
-}
-
-/// Best-effort LAN IP of this machine (no packets are actually sent).
-pub fn local_ip() -> Option<String> {
-    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    s.connect("8.8.8.8:80").ok()?;
-    Some(s.local_addr().ok()?.ip().to_string())
 }
 
 #[cfg(test)]

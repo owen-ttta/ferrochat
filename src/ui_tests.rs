@@ -88,7 +88,6 @@ fn ui_screenshots() {
     });
     {
         let app = &mut h.state_mut().0;
-        app.host_server = false;
         app.address = format!("127.0.0.1:{port}");
         app.register_mode = true;
         app.username = "ploy".into();

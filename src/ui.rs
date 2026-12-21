@@ -121,7 +121,7 @@ impl App {
             }
             let card_w = 460.0;
             let avail = ui.available_rect_before_wrap();
-            let h = if self.register_mode { 560.0 } else { 500.0 };
+            let h = if self.register_mode { 445.0 } else { 380.0 };
             let card = Rect::from_center_size(avail.center(), vec2(card_w, h));
             ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
                 Frame::new().fill(BG_CHAT).corner_radius(8).inner_margin(Margin::same(32)).show(ui, |ui| {
@@ -133,7 +133,7 @@ impl App {
                             "ยินดีต้อนรับ!  Welcome back!"
                         };
                         ui.label(RichText::new(title).size(23.0).family(bold()).color(TEXT_BRIGHT));
-                        ui.label(RichText::new("FerroChat — built with Rust 🦀").color(MUTED));
+                        ui.label(RichText::new("FerroChat").color(MUTED));
                     });
                     ui.add_space(18.0);
                     field_label(ui, "USERNAME");
@@ -148,17 +148,7 @@ impl App {
                         let r3 = text_field(ui, &mut self.password2, "ยืนยันรหัสผ่าน", true);
                         enter |= r3.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     }
-                    ui.add_space(10.0);
-                    ui.add_enabled_ui(!self.host_server, |ui| {
-                        field_label(ui, "SERVER ADDRESS");
-                        text_field(ui, &mut self.address, DEFAULT_SERVER, false);
-                    });
-                    ui.add_space(6.0);
-                    ui.checkbox(
-                        &mut self.host_server,
-                        RichText::new(format!("เปิดเซิร์ฟเวอร์บนเครื่องนี้ (host on port {DEFAULT_PORT})")).color(TEXT),
-                    );
-                    ui.add_space(14.0);
+                    ui.add_space(18.0);
                     let label = if self.register_mode { "Continue" } else { "Log In" };
                     if primary_button(ui, label, ACCENT) || enter {
                         self.submit_auth(&ctx);
@@ -192,10 +182,9 @@ impl App {
                 ui.add(egui::Spinner::new().size(40.0).color(ACCENT));
                 ui.add_space(12.0);
                 ui.label(RichText::new("Connecting…").size(18.0).color(TEXT_BRIGHT));
-                ui.label(RichText::new(self.conn_key.clone()).color(MUTED));
-                if let Some(e) = &self.last_error {
+                if self.conn_retrying {
                     ui.add_space(6.0);
-                    ui.label(RichText::new(format!("ยังเชื่อมต่อไม่ได้ กำลังลองใหม่… ({e})")).color(RED).size(12.5));
+                    ui.label(RichText::new("กำลังลองเชื่อมต่อใหม่…").color(MUTED).size(12.5));
                 }
                 ui.add_space(12.0);
                 if ui.button("Cancel").clicked() {
@@ -903,10 +892,6 @@ impl App {
                         self.send(ClientMsg::FetchPins { channel_id: ch });
                         self.pins = Some((ch, vec![]));
                     }
-                }
-                if let Some(h) = &self.hosting {
-                    ui.label(RichText::new(format!("Hosting {h}")).color(GREEN).size(12.0))
-                        .on_hover_text("เพื่อนในวง Wi-Fi/LAN เดียวกันใส่ address นี้ตอนล็อกอิน");
                 }
                 if !self.connected {
                     ui.label(RichText::new("● reconnecting…").color(RED));
@@ -2134,14 +2119,6 @@ impl App {
                                     self.toast = Some(("Copied!".into(), std::time::Instant::now(), false));
                                 }
                             });
-                            if let Some(h) = &self.hosting {
-                                ui.add_space(8.0);
-                                ui.label(
-                                    RichText::new(format!("Server address สำหรับเพื่อนใน LAN: {h}"))
-                                        .color(MUTED)
-                                        .size(12.5),
-                                );
-                            }
                         }
                         None => {
                             ui.spinner();

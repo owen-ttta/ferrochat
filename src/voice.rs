@@ -190,7 +190,7 @@ where
                 }
             }
         },
-        |e| eprintln!("output stream error: {e}"),
+        |_| {},
         None,
     )?;
     Ok(stream)
@@ -265,7 +265,7 @@ where
                 frame.clear();
             }
         },
-        |e| eprintln!("input stream error: {e}"),
+        |_| {},
         None,
     )?;
     Ok(stream)

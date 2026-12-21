@@ -98,15 +98,13 @@ pub struct App {
     pub password: String,
     pub password2: String,
     pub address: String,
-    pub host_server: bool,
-    pub hosting: Option<String>,
     pub auth_error: Option<String>,
     pub tokens: HashMap<String, String>,
 
     // connection
     pub net: Option<NetClient>,
     pub connected: bool,
-    pub last_error: Option<String>,
+    pub conn_retrying: bool,
     pub http_base: String,
     pub conn_key: String,
 
@@ -175,14 +173,12 @@ impl App {
             username: get("username").unwrap_or_default(),
             password: String::new(),
             password2: String::new(),
-            address: get("address").unwrap_or_else(|| DEFAULT_SERVER.to_string()),
-            host_server: get("host_server").map(|v| v == "true").unwrap_or(false),
-            hosting: None,
+            address: DEFAULT_SERVER.to_string(),
             auth_error: None,
             tokens,
             net: None,
             connected: false,
-            last_error: None,
+            conn_retrying: false,
             http_base: String::new(),
             conn_key: String::new(),
             mixer: Arc::new(Mixer::default()),
@@ -238,17 +234,11 @@ impl App {
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         storage.set_string("username", self.username.clone());
-        storage.set_string("address", self.address.clone());
-        storage.set_string("host_server", self.host_server.to_string());
         storage.set_string("tokens", serde_json::to_string(&self.tokens).unwrap_or_default());
     }
 
     fn connection_key(&self) -> String {
-        if self.host_server {
-            format!("local:{DEFAULT_PORT}")
-        } else {
-            net::normalize_url(&self.address, DEFAULT_PORT).0
-        }
+        net::normalize_url(&self.address, DEFAULT_PORT).0
     }
 
     pub fn sender(&self) -> Option<NetSender> {
@@ -268,26 +258,10 @@ impl App {
     // ------------------------------------------------------------ connection
 
     pub fn connect(&mut self, ctx: &egui::Context, auth: ClientMsg) {
-        let (mut url, mut http) = net::normalize_url(&self.address, DEFAULT_PORT);
-        if self.host_server {
-            if self.hosting.is_none() {
-                let addr = std::net::SocketAddr::from(([0, 0, 0, 0], DEFAULT_PORT));
-                let dir = ferrochat::server::default_data_dir();
-                self.rt.spawn(async move {
-                    if let Err(e) = ferrochat::server::run(addr, &dir).await {
-                        eprintln!("server error: {e}");
-                    }
-                });
-                let ip = net::local_ip().unwrap_or_else(|| "127.0.0.1".into());
-                self.hosting = Some(format!("{ip}:{DEFAULT_PORT}"));
-            }
-            url = format!("ws://127.0.0.1:{DEFAULT_PORT}/ws");
-            http = format!("http://127.0.0.1:{DEFAULT_PORT}");
-        } else {
-            self.hosting = None;
-        }
+        let (url, http) = net::normalize_url(&self.address, DEFAULT_PORT);
         self.conn_key = self.connection_key();
         self.http_base = http;
+        self.conn_retrying = false;
         self.net = Some(NetClient::start(&self.rt, url, auth, self.mixer.clone(), ctx.clone()));
         self.screen = Screen::Connecting;
         self.auth_error = None;
@@ -554,9 +528,9 @@ impl App {
         let events: Vec<NetEvent> = net.rx.try_iter().collect();
         for ev in events {
             match ev {
-                NetEvent::Connected => self.last_error = None,
-                NetEvent::Disconnected(reason) => {
-                    self.last_error = Some(reason);
+                NetEvent::Connected => self.conn_retrying = false,
+                NetEvent::Disconnected => {
+                    self.conn_retrying = true;
                     if self.connected {
                         self.connected = false;
                     }
